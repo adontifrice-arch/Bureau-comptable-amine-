@@ -18,18 +18,24 @@ class ReleveController extends Controller
     {
         $client = $this->dossier($r);
         abort_unless($client, 404);
-        $r->validate(['fichier' => 'required|file|max:20480|extensions:'.implode(',', LecteurReleve::EXTENSIONS)],
-            ['fichier.extensions' => 'Formats acceptés : Excel (.xlsx, .xls, .ods), CSV, Word (.docx), PDF ou image.']);
+        $d = $r->validate(['fichier' => 'required|file|max:20480|extensions:'.implode(',', LecteurReleve::EXTENSIONS),
+            'journal' => ['required', \Illuminate\Validation\Rule::in(array_keys(\App\Models\Ecriture::journauxBanque($client->id)))], 'mois' => 'required|date_format:Y-m'],
+            ['fichier.extensions' => 'Formats acceptés : Excel (.xlsx, .xls, .ods), CSV, Word (.docx), PDF ou image.',
+                'journal.required' => 'Choisissez le journal de banque du relevé.', 'journal.in' => 'Choisissez un journal de banque du dossier.',
+                'mois.required' => 'Indiquez le mois du relevé.', 'mois.date_format' => 'Indiquez le mois du relevé (mois et année).']);
         try {
-            [$releve, $doublons, $controle] = ImportReleve::importer($client, $r->file('fichier'), auth()->id());
+            [$releve, $doublons, $controle] = ImportReleve::importer($client, $r->file('fichier'), auth()->id(), $d['journal'], $d['mois']);
         } catch (\Throwable $e) {
             return back()->with('err', 'Import impossible : '.$e->getMessage());
         }
         $n = $releve->lignes()->count();
         $incertains = $releve->lignes()->where('sens_incertain', true)->count();
-        $this->log('Import du relevé bancaire '.$releve->nom_fichier, $client->id);
-        $msg = $n.' opération(s) importée(s) ('.Releve::METHODES[$releve->methode].')'
+        // Opérations datées hors du mois choisi : signalées (date de valeur, relevé d'un autre mois ?)
+        $horsMois = $releve->lignes()->get(['date'])->filter(fn ($l) => $l->date->format('Y-m') !== $d['mois'])->count();
+        $this->log('Import du relevé bancaire '.$releve->nom_fichier.' ('.$d['journal'].', '.mois_fr($d['mois']).')', $client->id);
+        $msg = 'Relevé de '.mois_fr($d['mois']).' au journal '.$d['journal'].' : '.$n.' opération(s) importée(s) ('.Releve::METHODES[$releve->methode].')'
             .($doublons ? ', '.$doublons.' déjà importée(s) écartée(s)' : '').($incertains ? ' — '.$incertains.' dont le sens (débit / crédit) est à vérifier' : '')
+            .($horsMois ? ' — attention : '.$horsMois.' opération(s) datée(s) hors de '.mois_fr($d['mois']) : '')
             .($controle ? ' — '.$controle['message'] : '').'. Vérifiez les contreparties proposées puis comptabilisez.';
         // Un écart avec les totaux du relevé est signalé comme une alerte
         return redirect()->route('compta.index', ['tab' => 'bq', 'releve' => $releve->id])->with($controle && ! $controle['ok'] ? 'err' : 'ok', $msg);
@@ -93,7 +99,7 @@ class ReleveController extends Controller
                 $n = 0;
                 DB::transaction(function () use ($aPasser, &$n) {
                     foreach ($aPasser->filter(fn ($l) => $l->compte && ! $l->sens_incertain) as $l) {
-                        $e = Compta::passer($l->client_id, $l->date->format('Y-m-d'), 'BQ', $l->libelle, $l->lignesEcriture($l->releve->compte_banque ?: '532'), 'rb:'.$l->id, auth()->id());
+                        $e = Compta::passer($l->client_id, $l->date->format('Y-m-d'), $l->releve->journal ?: 'BQ', $l->libelle, $l->lignesEcriture($l->releve->compte_banque ?: '532'), 'rb:'.$l->id, auth()->id());
                         $l->update(['statut' => 'cpt', 'ecriture_id' => $e->id]);
                         $n++;
                     }

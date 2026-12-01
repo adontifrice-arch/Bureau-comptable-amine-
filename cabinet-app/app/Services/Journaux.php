@@ -117,6 +117,7 @@ class Journaux
                 'paie' => ['paie:'.$id, ($p = $paies[(int) $id] ?? null) ? $p->libelle() : 'Paie'],
                 'amo' => ['amo:'.$id, 'Dotations aux amortissements '.$id],
                 'bal' => ['bal:'.$id, 'Reprise de la balance '.$id],
+                'imp' => ['imp:'.strtok((string) $id, ':'), 'Import Excel du '.$jour],
                 'fr' => ['fr:'.$jour, 'Factures d’achat validées le '.$jour],
                 'fv' => ['fv:'.$jour, 'Factures de vente validées le '.$jour],
                 'immo' => ['immo:'.$jour, 'Acquisitions d’immobilisations du '.$jour],

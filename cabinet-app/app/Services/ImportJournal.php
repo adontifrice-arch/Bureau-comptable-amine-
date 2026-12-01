@@ -1,0 +1,341 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Ecriture;
+use App\Services\Releves\LecteurReleve;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+/**
+ * Journal & écritures → « Importer Excel » : un tableau Excel (ou CSV) passé en écritures dans un journal du dossier.
+ * - achats : une facture par ligne (date, n°, fournisseur, HT, TVA, timbre, TTC) → charge + TVA déductible / fournisseur ;
+ * - ventes : une facture par ligne → client / produit + TVA collectée + timbre ;
+ * - paie : état de paie (une ligne par salarié) → une écriture de paie du mois, comme la paie de l'application ;
+ * - caisse : état de caisse (date, libellé, compte, recette, dépense) → une écriture par opération contre le compte de caisse ;
+ * - libre : lignes date · n° de pièce · compte · libellé · débit · crédit → une écriture par pièce (OD, amortissements, à-nouveaux…).
+ * Tout le fichier est contrôlé avant l'enregistrement : une seule erreur et rien n'est passé.
+ */
+class ImportJournal
+{
+    public const TYPES = [
+        'achat' => 'Tableau des achats',
+        'vente' => 'Tableau des ventes',
+        'paie' => 'État de paie',
+        'caisse' => 'État de caisse',
+        'libre' => 'État libre (OD, amortissements, à-nouveaux…)',
+    ];
+
+    /** Type proposé pour un journal. */
+    public static function typeDuJournal(string $journal): string
+    {
+        return match ($journal) { 'ACH' => 'achat', 'VTE' => 'vente', 'PAI' => 'paie', 'CAI' => 'caisse', default => 'libre' };
+    }
+
+    /** Colonnes reconnues par type : clé => motif de l'en-tête (minuscules sans accents), dans l'ordre de priorité. */
+    private const COLONNES = [
+        'achat' => ['date' => '/^date/', 'compte_tiers' => '/compte\s*(du\s*)?(fournisseur|tiers)/', 'compte' => '/^(compte|cpt|imputation)/',
+            'reference' => '/^(n|no|num|numero)\b.*(fact|piece)|^ref|^facture|^piece/', 'tiers' => '/fournisseur|tiers|raison sociale|^nom/',
+            'libelle' => '/libel|designation|description|objet|nature/', 'taux' => '/taux/', 'ttc' => '/ttc|net a payer|^total/', 'ht' => '/\bht\b|hors tax|^base/',
+            'tva' => '/tva/', 'timbre' => '/timbre/'],
+        'vente' => ['date' => '/^date/', 'compte_tiers' => '/compte\s*(du\s*)?(client|tiers)/', 'compte' => '/^(compte|cpt|imputation)/',
+            'reference' => '/^(n|no|num|numero)\b.*(fact|piece)|^ref|^facture|^piece/', 'tiers' => '/client|tiers|raison sociale|^nom/',
+            'libelle' => '/libel|designation|description|objet|nature/', 'taux' => '/taux/', 'ttc' => '/ttc|net a payer|^total/', 'ht' => '/\bht\b|hors tax|^base/',
+            'tva' => '/tva/', 'timbre' => '/timbre/'],
+        'paie' => ['date' => '/^date/', 'nom' => '/nom|matricule|salarie|employe|agent/', 'cnssP' => '/cnss.*(patron|employeur)|charges? patronal/',
+            'tfp' => '/tfp|formation prof/', 'fop' => '/foprolos/', 'cnssS' => '/cnss/', 'css' => '/css|solidarite/', 'ir' => '/irpp|^ir\b|impot|retenue a la source|^ras\b/',
+            'acompte' => '/acompte|avance/', 'retenues' => '/retenue|pret|opposition/', 'brut' => '/^(?!.*imposable).*brut/', 'net' => '/^(?!.*imposable).*net/'],
+        'caisse' => ['date' => '/^date/', 'compte' => '/^(compte|cpt|imputation|contrepartie)/', 'reference' => '/^(n|no|num|numero)\b|^ref|^piece|^bon/',
+            'libelle' => '/libel|designation|description|objet|nature|operation/', 'recette' => '/recette|entree|encaiss|^debit/', 'depense' => '/depense|sortie|decaiss|^credit/',
+            'montant' => '/montant/'],
+        'libre' => ['date' => '/^date/', 'piece' => '/piece|ecriture|^(n|no|num|numero)\b/', 'compte' => '/^(compte|cpt|imputation)/',
+            'libelle' => '/libel|designation|description|intitul|objet|nature/', 'reference' => '/^ref/', 'debit' => '/debit/', 'credit' => '/credit/'],
+    ];
+
+    /** Colonnes indispensables par type (au moins un des groupes). */
+    private const REQUISES = [
+        'achat' => [['date'], ['ht', 'ttc']], 'vente' => [['date'], ['ht', 'ttc']], 'paie' => [['brut'], ['net']],
+        'caisse' => [['date'], ['compte'], ['recette', 'depense', 'montant']], 'libre' => [['date'], ['compte'], ['debit', 'credit']],
+    ];
+
+    /** Lignes du fichier (Excel ou CSV). */
+    public static function lire(string $chemin, string $ext): array
+    {
+        return in_array($ext, ['csv', 'txt'], true) ? LecteurReleve::csv($chemin) : LecteurReleve::tableur($chemin);
+    }
+
+    /**
+     * Écritures à passer : [['date', 'libelle', 'reference', 'lignes' => [[compte, debit, credit, libelle, reference]…]]…].
+     * @throws RuntimeException avec la liste des erreurs (ligne du fichier)
+     */
+    public static function ecritures(array $rows, string $type, int $client, string $journal, ?string $dateDefaut = null): array
+    {
+        [$cols, $debut] = self::entete($rows, $type);
+        $erreurs = [];
+        $E = match ($type) {
+            'achat', 'vente' => self::factures($rows, $debut, $cols, $type, $client, $dateDefaut, $erreurs),
+            'paie' => self::paie($rows, $debut, $cols, $dateDefaut, $erreurs),
+            'caisse' => self::caisse($rows, $debut, $cols, $client, $journal, $dateDefaut, $erreurs),
+            default => self::libre($rows, $debut, $cols, $dateDefaut, $erreurs),
+        };
+        if (! $erreurs && ! $E) $erreurs[] = 'Aucune ligne à importer sous l’en-tête du tableau.';
+        // Comptes absents du plan comptable
+        if (! $erreurs && ($m = Compta::comptesInexistants(collect($E)->pluck('lignes')->flatten(1)->filter(fn ($l) => $l['debit'] || $l['credit'])->pluck('compte')->all()))) {
+            $erreurs[] = 'Comptes absents du plan comptable : '.implode(', ', $m).'. Ajoutez-les (onglet Plan comptable) puis importez de nouveau.';
+        }
+        if ($erreurs) throw new RuntimeException(implode("\n", array_slice($erreurs, 0, 15)).(count($erreurs) > 15 ? "\n… et ".(count($erreurs) - 15).' autre(s) erreur(s).' : ''));
+        return $E;
+    }
+
+    /** Passe les écritures dans le journal ; source « imp:lot:n » (lot = un import). */
+    public static function passer(int $client, string $journal, array $E, ?int $user): int
+    {
+        $lot = now()->format('YmdHis').Str::lower(Str::random(4));
+        DB::transaction(function () use ($client, $journal, $E, $user, $lot) {
+            foreach (array_values($E) as $i => $e) {
+                Compta::passer($client, $e['date'], $journal, Str::limit($e['libelle'], 255, ''), $e['lignes'], 'imp:'.$lot.':'.($i + 1), $user,
+                    ['reference' => $e['reference'] ? Str::limit($e['reference'], 60, '') : null]);
+            }
+        });
+        return count($E);
+    }
+
+    // ---------- En-tête ----------
+
+    private static function norm($v): string
+    {
+        $t = Str::lower(Str::ascii(is_scalar($v) ? (string) $v : ''));
+        return trim(preg_replace('/\s+/', ' ', preg_replace('/[^a-z0-9%]+/', ' ', $t)));
+    }
+
+    /** Colonnes (clé => indice) et première ligne de données. */
+    private static function entete(array $rows, string $type): array
+    {
+        $defs = self::COLONNES[$type];
+        foreach (array_slice($rows, 0, 30, true) as $i => $row) {
+            $c = [];
+            foreach (array_values((array) $row) as $k => $v) {
+                $t = self::norm($v);
+                if ($t === '') continue;
+                foreach ($defs as $cle => $motif) {
+                    if (! isset($c[$cle]) && preg_match($motif, $t)) { $c[$cle] = $k; break; }
+                }
+            }
+            $ok = collect(self::REQUISES[$type])->every(fn ($groupe) => collect($groupe)->contains(fn ($g) => isset($c[$g])));
+            if ($ok) return [$c, $i + 1];
+        }
+        $attendu = ['achat' => 'Date, N° facture, Fournisseur, Compte, HT, TVA, Timbre, TTC', 'vente' => 'Date, N° facture, Client, Compte, HT, TVA, Timbre, TTC',
+            'paie' => 'Nom, Salaire brut, CNSS salariale, IRPP, CSS, Net à payer (CNSS patronale, TFP, FOPROLOS facultatives)',
+            'caisse' => 'Date, Libellé, Compte, Recette, Dépense', 'libre' => 'Date, N° pièce, Compte, Libellé, Débit, Crédit'][$type];
+        throw new RuntimeException('En-tête du tableau non reconnu. Colonnes attendues pour un '.mb_strtolower(self::TYPES[$type]).' : '.$attendu.'. Téléchargez le modèle pour l’exemple.');
+    }
+
+    // ---------- Valeurs ----------
+
+    private static function cel(array $row, array $cols, string $cle)
+    {
+        return isset($cols[$cle]) ? ($row[$cols[$cle]] ?? null) : null;
+    }
+
+    private static function texte(array $row, array $cols, string $cle): string
+    {
+        $v = self::cel($row, $cols, $cle);
+        if ($v instanceof \DateTimeInterface) return $v->format('d/m/Y');
+        if (is_float($v) && floor($v) == $v) $v = (int) $v;
+        return trim(preg_replace('/\s+/u', ' ', is_scalar($v) ? (string) $v : ''));
+    }
+
+    private static function montant(array $row, array $cols, string $cle): float
+    {
+        return r3(LecteurReleve::montant(self::cel($row, $cols, $cle)) ?? 0.0);
+    }
+
+    private static function compte(array $row, array $cols, string $cle): string
+    {
+        return preg_replace('/[\s.\x{00A0}]/u', '', self::texte($row, $cols, $cle));
+    }
+
+    /** Ligne vide, ou ligne de total / sous-total : ignorée. */
+    private static function ignorer(array $row): bool
+    {
+        $txt = collect($row)->filter(fn ($v) => is_string($v) && trim($v) !== '');
+        if (collect($row)->every(fn ($v) => $v === null || (is_string($v) && trim($v) === ''))) return true;
+        return $txt->contains(fn ($v) => preg_match('/^(sous[\s-]?)?(total|totaux)\b|^cumul|^report/i', Str::ascii(trim($v))));
+    }
+
+    private static function date(array $row, array $cols, ?string $defaut, int $n, array &$erreurs): ?string
+    {
+        $brut = self::cel($row, $cols, 'date');
+        $d = LecteurReleve::date($brut);
+        if (! $d && ($brut === null || $brut === '') && $defaut) return $defaut;
+        if (! $d) $erreurs[] = 'Ligne '.$n.' : date absente ou invalide'.(is_scalar($brut) && (string) $brut !== '' ? ' (« '.$brut.' »)' : '').'.';
+        return $d;
+    }
+
+    // ---------- Types ----------
+
+    private static function factures(array $rows, int $debut, array $cols, string $type, int $client, ?string $dateDefaut, array &$erreurs): array
+    {
+        $achat = $type === 'achat';
+        $p = $achat ? Saisie::achat($client) : Saisie::vente($client);
+        $tiersDefaut = (string) ($p['compte_tiers'] ?: ($achat ? '401' : '411'));
+        $compteDefaut = (string) ($p['compte'] ?? '');
+        $E = [];
+        foreach (array_slice($rows, $debut, null, true) as $i => $row) {
+            $row = array_values((array) $row); $n = $i + 1;
+            if (self::ignorer($row)) continue;
+            $ht = self::montant($row, $cols, 'ht'); $tva = self::montant($row, $cols, 'tva'); $tim = self::montant($row, $cols, 'timbre'); $ttc = self::montant($row, $cols, 'ttc');
+            if (! $ht && ! $ttc) continue;                                          // ligne sans montant
+            if (! isset($cols['tva']) && isset($cols['taux']) && $ht) $tva = r3($ht * LecteurReleve::montant(self::cel($row, $cols, 'taux')) / 100);
+            if (! $ht) $ht = r3($ttc - $tva - $tim);
+            $calc = r3($ht + $tva + $tim);
+            if ($ttc && abs($ttc - $calc) > 0.0015) { $erreurs[] = 'Ligne '.$n.' : TTC '.n3($ttc).' ≠ HT + TVA + timbre ('.n3($calc).').'; continue; }
+            $date = self::date($row, $cols, $dateDefaut, $n, $erreurs);
+            $compte = self::compte($row, $cols, 'compte') ?: $compteDefaut;
+            if ($compte === '') { $erreurs[] = 'Ligne '.$n.' : compte de '.($achat ? 'charge' : 'produit').' absent (colonne « Compte » ou paramétrage du dossier).'; continue; }
+            if (! ctype_digit($compte)) { $erreurs[] = 'Ligne '.$n.' : compte « '.$compte.' » invalide.'; continue; }
+            $tiers = self::compte($row, $cols, 'compte_tiers') ?: $tiersDefaut;
+            if (! ctype_digit($tiers)) { $erreurs[] = 'Ligne '.$n.' : compte de tiers « '.$tiers.' » invalide.'; continue; }
+            if (! $date) continue;
+            $ref = self::texte($row, $cols, 'reference'); $nom = self::texte($row, $cols, 'tiers');
+            $lib = self::texte($row, $cols, 'libelle') ?: 'Facture '.($ref !== '' ? $ref.' ' : '').($nom !== '' ? '– '.$nom : '');
+            $L = $achat ? [
+                ['compte' => $compte, 'debit' => $ht, 'credit' => 0],
+                ['compte' => '4366', 'debit' => $tva, 'credit' => 0],
+                ['compte' => '6654', 'debit' => $tim, 'credit' => 0],
+                ['compte' => $tiers, 'debit' => 0, 'credit' => $calc],
+            ] : [
+                ['compte' => $tiers, 'debit' => $calc, 'credit' => 0],
+                ['compte' => $compte, 'debit' => 0, 'credit' => $ht],
+                ['compte' => '4367', 'debit' => 0, 'credit' => $tva],
+                ['compte' => (string) ($p['compte_timbre'] ?? '') ?: '437', 'debit' => 0, 'credit' => $tim],
+            ];
+            $E[] = ['date' => $date, 'libelle' => trim($lib), 'reference' => $ref ?: null, 'lignes' => self::sens($L), 'ligne' => $n];
+        }
+        return $E;
+    }
+
+    /** Montant négatif (avoir) : passé dans l'autre sens. */
+    private static function sens(array $L): array
+    {
+        return array_values(array_map(fn ($l) => $l['debit'] < 0 || $l['credit'] < 0 ? ['compte' => $l['compte'], 'debit' => r3(-$l['credit']), 'credit' => r3(-$l['debit'])] + $l : $l,
+            array_filter($L, fn ($l) => (float) $l['debit'] || (float) $l['credit'])));
+    }
+
+    private static function paie(array $rows, int $debut, array $cols, ?string $dateDefaut, array &$erreurs): array
+    {
+        $t = array_fill_keys(['brut', 'cnssS', 'cnssP', 'ir', 'css', 'tfp', 'fop', 'acompte', 'retenues', 'net'], 0.0);
+        $nb = 0; $date = null;
+        foreach (array_slice($rows, $debut, null, true) as $i => $row) {
+            $row = array_values((array) $row); $n = $i + 1;
+            if (self::ignorer($row)) continue;
+            if (! self::montant($row, $cols, 'brut') && ! self::montant($row, $cols, 'net')) continue;
+            foreach ($t as $k => $_) $t[$k] += self::montant($row, $cols, $k);
+            if (! $date && isset($cols['date'])) $date = LecteurReleve::date(self::cel($row, $cols, 'date'));
+            $nb++;
+        }
+        $t = array_map('r3', $t);
+        $date ??= $dateDefaut;
+        if (! $date) { $erreurs[] = 'Indiquez la date de l’écriture de paie (fin du mois) : le tableau n’a pas de colonne Date.'; return []; }
+        if (! $nb) return [];
+        $retenu = r3($t['net'] + $t['acompte'] + $t['cnssS'] + $t['ir'] + $t['css'] + $t['retenues']);
+        if (abs($retenu - $t['brut']) > 0.0015) {
+            $erreurs[] = 'État de paie déséquilibré : brut '.n3($t['brut']).' ≠ net + acomptes + CNSS salariale + IRPP + CSS + retenues ('.n3($retenu).'), écart '.n3(abs($retenu - $t['brut'])).'.';
+            return [];
+        }
+        $L = PaieCalc::lignes(['brut' => $t['brut'], 'cnssP' => $t['cnssP'], 'tfp' => $t['tfp'], 'fop' => $t['fop'], 'net' => $t['net'], 'acompte' => $t['acompte'],
+            'cnssS' => $t['cnssS'], 'ras' => r3($t['ir'] + $t['css']), 'retenues' => $t['retenues']]);
+        return [['date' => $date, 'libelle' => 'Paie '.mois_fr(substr($date, 0, 7)).' ('.$nb.' salarié'.($nb > 1 ? 's' : '').') — import Excel', 'reference' => null, 'lignes' => $L, 'ligne' => $debut + 1]];
+    }
+
+    private static function caisse(array $rows, int $debut, array $cols, int $client, string $journal, ?string $dateDefaut, array &$erreurs): array
+    {
+        $caisse = (string) (Ecriture::comptesJournaux($client)[$journal] ?? '') ?: '541';
+        $E = [];
+        foreach (array_slice($rows, $debut, null, true) as $i => $row) {
+            $row = array_values((array) $row); $n = $i + 1;
+            if (self::ignorer($row)) continue;
+            $rec = self::montant($row, $cols, 'recette'); $dep = self::montant($row, $cols, 'depense');
+            if (! $rec && ! $dep && isset($cols['montant'])) { $m = self::montant($row, $cols, 'montant'); [$rec, $dep] = [max($m, 0), max(-$m, 0)]; }
+            $m = r3($rec - $dep);
+            if (! $m) continue;
+            $date = self::date($row, $cols, $dateDefaut, $n, $erreurs);
+            $cp = self::compte($row, $cols, 'compte');
+            if ($cp === '' || ! ctype_digit($cp)) { $erreurs[] = 'Ligne '.$n.' : compte de contrepartie absent ou invalide.'; continue; }
+            if (! $date) continue;
+            $lib = self::texte($row, $cols, 'libelle') ?: ($m > 0 ? 'Recette de caisse' : 'Dépense de caisse');
+            $E[] = ['date' => $date, 'libelle' => $lib, 'reference' => self::texte($row, $cols, 'reference') ?: null, 'ligne' => $n, 'lignes' => $m > 0
+                ? [['compte' => $caisse, 'debit' => $m, 'credit' => 0], ['compte' => $cp, 'debit' => 0, 'credit' => $m]]
+                : [['compte' => $cp, 'debit' => -$m, 'credit' => 0], ['compte' => $caisse, 'debit' => 0, 'credit' => -$m]]];
+        }
+        return $E;
+    }
+
+    /** Une écriture par n° de pièce ; sans colonne de pièce, une écriture se ferme dès que ses lignes s'équilibrent. */
+    private static function libre(array $rows, int $debut, array $cols, ?string $dateDefaut, array &$erreurs): array
+    {
+        $E = []; $cur = null; $cle = null;
+        $fermer = function () use (&$cur, &$E, &$erreurs) {
+            if (! $cur) return;
+            $D = r3(array_sum(array_column($cur['lignes'], 'debit'))); $C = r3(array_sum(array_column($cur['lignes'], 'credit')));
+            if (abs($D - $C) > 0.0005) $erreurs[] = 'Pièce commençant ligne '.$cur['ligne'].' déséquilibrée : débit '.n3($D).' ≠ crédit '.n3($C).'.';
+            elseif (count($cur['lignes']) < 2) $erreurs[] = 'Pièce ligne '.$cur['ligne'].' : une seule ligne.';
+            else $E[] = $cur;
+            $cur = null;
+        };
+        $dernierLib = '';
+        foreach (array_slice($rows, $debut, null, true) as $i => $row) {
+            $row = array_values((array) $row); $n = $i + 1;
+            if (self::ignorer($row)) continue;
+            $d = self::montant($row, $cols, 'debit'); $c = self::montant($row, $cols, 'credit');
+            $cp = self::compte($row, $cols, 'compte');
+            if (! $d && ! $c && $cp === '') continue;
+            if ($cp === '' || ! ctype_digit($cp)) { $erreurs[] = 'Ligne '.$n.' : compte absent ou invalide.'; continue; }
+            if ($d < 0 || $c < 0) [$d, $c] = [max($d, 0) + max(-$c, 0), max($c, 0) + max(-$d, 0)];
+            $piece = self::texte($row, $cols, 'piece');
+            $dateBrute = self::cel($row, $cols, 'date');
+            $date = ($dateBrute === null || $dateBrute === '') && $cur ? $cur['date'] : self::date($row, $cols, $dateDefaut, $n, $erreurs);
+            if (! $date) continue;
+            $nouvelle = isset($cols['piece']) ? ($piece !== '' && $piece !== $cle) || ! $cur : ! $cur;
+            if (isset($cols['piece']) && $piece === '' && $cur) $nouvelle = false;
+            if ($nouvelle) {
+                $fermer();
+                $cle = $piece;
+                $lib = self::texte($row, $cols, 'libelle') ?: $dernierLib ?: 'Écriture importée';
+                $cur = ['date' => $date, 'libelle' => $lib, 'reference' => self::texte($row, $cols, 'reference') ?: ($piece !== '' ? $piece : null), 'lignes' => [], 'ligne' => $n];
+            }
+            $lib = self::texte($row, $cols, 'libelle');
+            if ($lib !== '') $dernierLib = $lib;
+            $cur['lignes'][] = ['compte' => $cp, 'debit' => $d, 'credit' => $c, 'libelle' => $lib !== '' ? Str::limit($lib, 255, '') : null,
+                'reference' => self::texte($row, $cols, 'reference') ?: null];
+            // Sans n° de pièce : l'écriture se ferme quand elle s'équilibre
+            if (! isset($cols['piece']) && count($cur['lignes']) >= 2) {
+                $s = r3(array_sum(array_column($cur['lignes'], 'debit')) - array_sum(array_column($cur['lignes'], 'credit')));
+                if (abs($s) < 0.0005) $fermer();
+            }
+        }
+        $fermer();
+        return $E;
+    }
+
+    // ---------- Modèles ----------
+
+    /** Fichier modèle (CSV ouvert par Excel) de chaque type. */
+    public static function modele(string $type): string
+    {
+        $L = match ($type) {
+            'achat' => [['Date', 'N° facture', 'Fournisseur', 'Compte fournisseur', 'Compte', 'HT', 'TVA', 'Timbre', 'TTC'],
+                ['05/01/2026', 'F2026-001', 'STEG', '401001', '6061', '1000,000', '190,000', '1,000', '1191,000']],
+            'vente' => [['Date', 'N° facture', 'Client', 'Compte client', 'Compte', 'HT', 'TVA', 'Timbre', 'TTC'],
+                ['10/01/2026', 'FV-0001', 'Société Alpha', '411001', '705', '2000,000', '380,000', '1,000', '2381,000']],
+            'paie' => [['Matricule', 'Nom', 'Salaire brut', 'CNSS salariale', 'IRPP', 'CSS', 'Acompte', 'Autres retenues', 'Net à payer', 'CNSS patronale', 'TFP', 'FOPROLOS'],
+                ['001', 'Ben Ali Mohamed', '1500,000', '138,450', '120,000', '13,615', '0', '0', '1227,935', '248,850', '30,000', '15,000']],
+            'caisse' => [['Date', 'N° pièce', 'Libellé', 'Compte', 'Recette', 'Dépense'],
+                ['03/01/2026', 'BC01', 'Retrait banque pour caisse', '58', '500,000', ''], ['04/01/2026', 'BC02', 'Achat fournitures', '6064', '', '45,500']],
+            default => [['Date', 'N° pièce', 'Compte', 'Libellé', 'Débit', 'Crédit'],
+                ['31/12/2026', '1', '6811', 'Dotations aux amortissements', '1200,000', ''], ['31/12/2026', '1', '2815', 'Dotations aux amortissements', '', '1200,000']],
+        };
+        return "\xEF\xBB\xBF".implode("\r\n", array_map(fn ($r) => implode(';', $r), $L))."\r\n";
+    }
+}

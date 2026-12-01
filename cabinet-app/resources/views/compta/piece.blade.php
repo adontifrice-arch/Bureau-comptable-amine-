@@ -48,7 +48,7 @@
             ...cfg,
             j: cfg.journal, date: cfg.date, ref: cfg.reference, lignes: [], cur: 0, champ: 'libelle', erreurs: {},
             souv: Object.assign({ journal: true, date: false, comptes: false }, JSON.parse(localStorage.getItem('piece.souvenir') || '{}')),
-            rech: { ouvert: false, q: '' }, modele: '',
+            rech: { ouvert: false, q: '', racine: '', sel: 0, input: null }, modele: '',
             CHAMPS: ['libelle', 'compte', 'debit', 'credit', 'reference'],
 
             init() {
@@ -60,10 +60,12 @@
                 }
                 if (! this.lignes.length) this.lignes = cfg.lignes.length ? cfg.lignes.map(l => this.vide(l)) : [this.vide()];
                 if (this.nouvelle && ! cfg.lignes.length) this.compteJournal();
+                // Référence de l'en-tête recopiée dans la colonne Référence de chaque ligne (lignes sans référence ou qui portaient l'ancienne)
+                this.$watch('ref', (v, avant) => this.lignes.forEach(l => { if (! l.reference || l.reference === avant) l.reference = v; }));
                 this.$watch('souv', v => localStorage.setItem('piece.souvenir', JSON.stringify(v)), { deep: true });
                 this.$nextTick(() => this.focus(0, this.nouvelle && ! this.date ? null : 'libelle'));
             },
-            vide(l = {}) { return { libelle: l.libelle ?? '', compte: l.compte ?? '', debit: l.debit ?? '', credit: l.credit ?? '', reference: l.reference ?? '' }; },
+            vide(l = {}) { return { libelle: l.libelle ?? '', compte: l.compte ?? '', debit: l.debit ?? '', credit: l.credit ?? '', reference: l.reference || this.ref || '' }; },
             compteJournal() { const c = this.comptesJ[this.j]; if (c && ! this.lignes[0].compte) this.lignes[0].compte = String(c); },
             get numero() { return this.nouvelle ? (this.numeros[this.j] || '') : this.cfgNumero; },
             cfgNumero: cfg.numero,
@@ -155,13 +157,48 @@
                 this.modele = '';
             },
 
-            // F1 : recherche d'un compte
+            // F1 (ou Tab sur un numéro incomplet) : recherche d'un compte par numéro ou par une partie de l'intitulé
+            sansAccent(t) { return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); },
             get resultats() {
-                const q = this.rech.q.trim().toLowerCase(); const plan = window.PLAN || {};
-                return Object.keys(plan).filter(n => ! q || n.startsWith(q) || plan[n].toLowerCase().includes(q)).slice(0, 60).map(n => [n, plan[n]]);
+                const plan = window.PLAN || {}, r = this.rech.racine;
+                const mots = this.sansAccent(this.rech.q).split(/\s+/).filter(Boolean);
+                return Object.keys(plan).filter(n => (! r || n.startsWith(r)) && mots.every(m => n.startsWith(m) || this.sansAccent(plan[n]).includes(m)))
+                    .slice(0, 100).map(n => [n, plan[n]]);
             },
-            recherche() { this.rech.q = this.lignes[this.cur]?.compte || ''; this.rech.ouvert = true; this.$nextTick(() => this.$refs.rech?.focus()); },
-            choisirCompte(n) { this.lignes[this.cur].compte = n; this.rech.ouvert = false; this.focus(this.cur, 'debit'); },
+            recherche(racine = '', q = null) {
+                const el = this.$root.querySelector(`[data-cell="${this.cur}-compte"]`);
+                if (el) el.dataset.recherche = '1';              // pas de proposition de création du compte pendant la recherche
+                this.rech.input = el;
+                this.rech.racine = racine; this.rech.q = q ?? (racine ? '' : (this.lignes[this.cur]?.compte || '')); this.rech.sel = 0; this.rech.ouvert = true;
+                this.$nextTick(() => this.$refs.rech?.focus());
+            },
+            fermerRecherche(retour = true) {
+                this.rech.ouvert = false;
+                if (this.rech.input) delete this.rech.input.dataset.recherche;
+                if (retour) this.focus(this.cur, 'compte');
+            },
+            choisirCompte(n) { this.lignes[this.cur].compte = n; this.fermerRecherche(false); this.focus(this.cur, 'debit'); },
+            deplacerSel(d) {
+                const n = this.resultats.length; if (! n) return;
+                this.rech.sel = (this.rech.sel + d + n) % n;
+                this.$nextTick(() => this.$refs.liste?.querySelector(`[data-i="${this.rech.sel}"]`)?.scrollIntoView({ block: 'nearest' }));
+            },
+            /**
+             * Tab ou Entrée dans la colonne Compte : un numéro incomplet (les premiers chiffres d'un compte, absent du plan) ou un texte
+             * ouvre la recherche rapide, limitée aux comptes qui commencent par ces chiffres, à affiner par l'intitulé.
+             */
+            compteTouche(ev, i) {
+                if (ev.key !== 'Tab' && ev.key !== 'Enter') return;
+                if (ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+                const v = String(this.lignes[i].compte || '').trim(), plan = window.PLAN || {};
+                let racine = null, q = null;
+                if (/^\d+$/.test(v) && ! window.libelleCompte(v) && Object.keys(plan).some(n => n.length > v.length && n.startsWith(v))) racine = v;
+                else if (v !== '' && /\D/.test(v)) q = v;
+                if (racine === null && q === null) { if (ev.key === 'Enter') { ev.preventDefault(); this.suivant(i, 'compte'); } return; }
+                ev.preventDefault();
+                this.cur = i;
+                this.recherche(racine ?? '', q ?? '');
+            },
 
             // Enregistrement (F4)
             get pret() { return this.lignes.filter(l => l.compte && (this.val(l.debit) || this.val(l.credit))).length >= 2 && Math.abs(this.S) < 0.0005; },
@@ -176,7 +213,7 @@
                 this.$nextTick(() => this.$refs.form.submit());
             },
             touches(ev) {
-                if (this.rech.ouvert) { if (ev.key === 'Escape') this.rech.ouvert = false; return; }
+                if (this.rech.ouvert) { if (ev.key === 'Escape') { ev.preventDefault(); this.fermerRecherche(); } return; }
                 if (ev.key === 'F4') { ev.preventDefault(); this.enregistrer(); }
                 else if (ev.key === 'F6') { ev.preventDefault(); if (this.editable) this.equilibrer(); }
                 else if (ev.key === 'F1') { ev.preventDefault(); if (this.editable) this.recherche(); }
@@ -259,7 +296,7 @@
                             <template x-for="(l, i) in lignes" :key="i">
                                 <tr :class="cur === i && 'courante'" @focusin="cur = i">
                                     <td><input :data-cell="`${i}-libelle`" :name="`lignes[${i}][libelle]`" x-model="l.libelle" maxlength="255" @focus="champ = 'libelle'" @keydown.enter.prevent="suivant(i, 'libelle')" @keydown="fleches($event, i, 'libelle')" @disabled(! $editable) aria-label="Libellé"></td>
-                                    <td><input :data-cell="`${i}-compte`" :name="`lignes[${i}][compte]`" x-model="l.compte" list="pc-plan" data-compte autocomplete="off" class="font-mono" @focus="champ = 'compte'" @keydown.enter.prevent="suivant(i, 'compte')" @keydown="fleches($event, i, 'compte')" @disabled(! $editable) aria-label="Compte"></td>
+                                    <td><input :data-cell="`${i}-compte`" :name="`lignes[${i}][compte]`" x-model="l.compte" list="pc-plan" data-compte autocomplete="off" class="font-mono" @focus="champ = 'compte'" @keydown="compteTouche($event, i); fleches($event, i, 'compte')" title="Tab sur les premiers chiffres d’un compte (ou un mot) : recherche rapide par intitulé" @disabled(! $editable) aria-label="Compte"></td>
                                     <td :class="erreurs[i + 'debit'] && 'err'"><input :data-cell="`${i}-debit`" :name="`lignes[${i}][debit]`" x-model="l.debit" class="num" inputmode="decimal" @focus="champ = 'debit'" @blur="evaluer(i, 'debit')" @keydown.enter.prevent="suivant(i, 'debit')" @keydown="fleches($event, i, 'debit')" title="Montant ou calcul : 450+632, 100/5, 201*32…" @disabled(! $editable) aria-label="Débit"></td>
                                     <td :class="erreurs[i + 'credit'] && 'err'"><input :data-cell="`${i}-credit`" :name="`lignes[${i}][credit]`" x-model="l.credit" class="num" inputmode="decimal" @focus="champ = 'credit'" @blur="evaluer(i, 'credit')" @keydown.enter.prevent="suivant(i, 'credit')" @keydown="fleches($event, i, 'credit')" title="Montant ou calcul : 450+632, 100/5, 201*32…" @disabled(! $editable) aria-label="Crédit"></td>
                                     <td><input :data-cell="`${i}-reference`" :name="`lignes[${i}][reference]`" x-model="l.reference" maxlength="60" @focus="champ = 'reference'" @keydown.enter.prevent="suivant(i, 'reference')" @keydown="fleches($event, i, 'reference')" @disabled(! $editable) aria-label="Référence"></td>
@@ -309,16 +346,26 @@
             <form x-ref="suppr" method="POST" action="{{ route('compta.ecritures.annuler', $e) }}" class="hidden">@csrf<input type="hidden" name="motif"><input type="hidden" name="depuis_fiche" value="1"><input type="hidden" name="retour" value="{{ route('compta.index', ['tab' => 'jnl', 'journal' => $e->journal]) }}"></form>
         @endif
         <datalist id="pc-plan" data-plan>@foreach($plan as $n => $lib)<option value="{{ $n }}">{{ $lib }}</option>@endforeach</datalist>
-        <p class="mt-2 text-xs text-slate-400">Entrée passe à la cellule suivante, les flèches déplacent dans la grille. F6 solde la pièce, F4 l’enregistre et passe à la pièce suivante. Débit et crédit acceptent un calcul (450+632, 100/5, 201*32, (1200-200)*1,19) : il est calculé à la sortie de la cellule.</p>
+        <p class="mt-2 text-xs text-slate-400">Entrée passe à la cellule suivante, les flèches déplacent dans la grille. Dans la colonne Compte, les premiers chiffres d’un compte (ou un mot) puis Tab ouvrent la recherche rapide par intitulé. La référence de l’en-tête est recopiée sur chaque ligne. F6 solde la pièce, F4 l’enregistre et passe à la pièce suivante. Débit et crédit acceptent un calcul (450+632, 100/5, 201*32, (1200-200)*1,19) : il est calculé à la sortie de la cellule.</p>
 
         {{-- (F1) Recherche d'un compte --}}
-        <div x-show="rech.ouvert" x-cloak class="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-4 pt-24" @click.self="rech.ouvert = false">
-            <div class="w-full max-w-xl rounded-xl bg-white shadow-xl dark:bg-slate-900">
-                <div class="border-b border-slate-200 p-3 dark:border-slate-700"><input x-ref="rech" x-model="rech.q" class="input" placeholder="Numéro ou libellé du compte…" @keydown.enter.prevent="resultats.length && choisirCompte(resultats[0][0])" @keydown.escape="rech.ouvert = false"></div>
-                <ul class="max-h-96 overflow-y-auto py-1 text-sm">
-                    <template x-for="[n, lib] in resultats" :key="n"><li><button type="button" class="flex w-full gap-3 px-4 py-1.5 text-left hover:bg-sky-50 dark:hover:bg-slate-800" @click="choisirCompte(n)"><span class="w-24 font-mono" x-text="n"></span><span x-text="lib"></span></button></li></template>
+        <div x-show="rech.ouvert" x-cloak class="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-4 pt-24" @click.self="fermerRecherche()">
+            <div class="w-full max-w-xl rounded-xl bg-white shadow-xl dark:bg-slate-900" role="dialog" aria-label="Recherche d’un compte">
+                <div class="space-y-2 border-b border-slate-200 p-3 dark:border-slate-700">
+                    <div class="flex items-center gap-2 text-sm">
+                        <span class="font-semibold">Recherche d’un compte</span>
+                        <template x-if="rech.racine"><span class="inline-flex items-center gap-1 rounded bg-sky-100 px-2 py-0.5 font-mono text-sky-800">commence par <b x-text="rech.racine"></b><button type="button" class="ml-1 text-sky-600 hover:text-rose-600" @click="rech.racine = ''; rech.sel = 0; $refs.rech.focus()" title="Chercher dans tout le plan">✕</button></span></template>
+                        <span class="ml-auto text-xs text-slate-400" x-text="resultats.length + (resultats.length === 100 ? '+' : '') + ' compte(s)'"></span>
+                    </div>
+                    <input x-ref="rech" x-model="rech.q" @input="rech.sel = 0" class="input" placeholder="Intitulé ou partie de l’intitulé (ex. fourn, steg, loyer)…"
+                           @keydown.enter.prevent="resultats.length && choisirCompte(resultats[rech.sel][0])" @keydown.arrow-down.prevent="deplacerSel(1)" @keydown.arrow-up.prevent="deplacerSel(-1)"
+                           @keydown.escape.prevent="fermerRecherche()" @keydown.tab.prevent="resultats.length && choisirCompte(resultats[rech.sel][0])">
+                </div>
+                <ul x-ref="liste" class="max-h-96 overflow-y-auto py-1 text-sm">
+                    <template x-for="([n, lib], k) in resultats" :key="n"><li><button type="button" :data-i="k" class="flex w-full gap-3 px-4 py-1.5 text-left hover:bg-sky-50 dark:hover:bg-slate-800" :class="k === rech.sel && 'bg-sky-100 dark:bg-slate-700'" @mouseenter="rech.sel = k" @click="choisirCompte(n)"><span class="w-24 font-mono" x-text="n"></span><span x-text="lib"></span></button></li></template>
                     <li x-show="! resultats.length" class="px-4 py-3 text-slate-400">Aucun compte.</li>
                 </ul>
+                <p class="border-t border-slate-100 px-4 py-2 text-xs text-slate-400 dark:border-slate-800">↑ ↓ pour choisir · Entrée ou Tab pour retenir le compte · Échap pour revenir à la saisie</p>
             </div>
         </div>
     </div>

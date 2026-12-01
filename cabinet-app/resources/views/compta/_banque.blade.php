@@ -10,6 +10,7 @@
                 <div class="flex items-start gap-2 border-b border-slate-100 px-4 py-2.5 text-sm last:border-0 dark:border-slate-800 {{ $releve?->id === $rl->id ? 'bg-slate-50 dark:bg-slate-800/40' : '' }}">
                     <a href="{{ route('compta.index', ['tab' => 'bq', 'annee' => $annee, 'releve' => $rl->id, 'statut' => $filtre] + $rech->parametres()) }}" class="min-w-0 flex-1">
                         <div class="truncate font-medium" title="{{ $rl->nom_fichier }}">{{ $rl->nom_fichier }}</div>
+                        <div class="text-xs"><span class="badge-blue !py-0">{{ $rl->journal ?: 'BQ' }}</span>@if($rl->mois) <span class="font-medium">{{ mois_fr($rl->mois) }}</span>@endif</div>
                         <div class="text-xs text-slate-500">{{ $rl->created_at->format('d/m/Y') }} · {{ \App\Models\Releve::METHODES[$rl->methode] ?? $rl->methode }} · {{ $rl->compte_banque }}</div>
                         <div class="text-xs">{{ $rl->lignes_count }} opération(s) @if($rl->a_traiter)<span class="badge-amber">{{ $rl->a_traiter }} à traiter</span>@else<span class="badge-green">traité</span>@endif</div>
                     </a>

@@ -135,6 +135,7 @@
             <div class="flex flex-wrap gap-1">@foreach(['' => 'Tous'] + $journaux as $k => $l)<a href="{{ $u('jnl', ['journal' => $k] + $rech->parametres()) }}" class="{{ request('journal', '') === (string) $k ? 'badge-blue' : 'badge-gray' }} !py-1" title="{{ $k }}">{{ $l }}</a>@endforeach</div>
             <div class="flex gap-2">
                 <button class="btn-secondary" x-data @click="$dispatch('open-modal', 'journaux')"><x-icon name="book" class="h-4 w-4"/> Journaux</button>
+                @if($valideur)<button class="btn-secondary" x-data @click="$dispatch('open-modal', 'import-excel')" title="Tableau d’achats, de ventes, état de paie, de caisse ou état libre"><x-icon name="upload" class="h-4 w-4"/> Importer Excel</button>@endif
                 @if($valideur)<a href="{{ route('compta.piece', array_filter(['journal' => request('journal')])) }}" class="btn-primary"><x-icon name="plus" class="h-4 w-4"/> Saisir une pièce</a>@endif
             </div>
         </div>
@@ -154,7 +155,47 @@
         </div>
         <div class="mt-4">{{ $ecritures->links() }}</div>
     @endif
-        <x-modal name="journaux" title="Journaux du dossier">
+        @if($valideur)
+        @php
+            $typesJ = collect($journaux)->map(fn ($_, $k) => \App\Services\ImportJournal::typeDuJournal((string) $k))->all();
+            $jImport = old('journal', request('journal') && isset($journaux[request('journal')]) ? request('journal') : 'ACH');
+            $aides = [
+                'achat' => 'Une facture par ligne : Date, N° facture, Fournisseur, Compte (charge), HT, TVA, Timbre, TTC ; « Compte fournisseur » facultatif (sinon '.(\App\Services\Saisie::achat($client->id)['compte_tiers'] ?: '401').'). Écriture : charge et TVA déductible (4366) au débit, fournisseur au crédit.',
+                'vente' => 'Une facture par ligne : Date, N° facture, Client, Compte (produit), HT, TVA, Timbre, TTC ; « Compte client » facultatif (sinon '.(\App\Services\Saisie::vente($client->id)['compte_tiers'] ?: '411').'). Écriture : client au débit, produit, TVA collectée (4367) et timbre au crédit.',
+                'paie' => 'Une ligne par salarié : Nom, Salaire brut, CNSS salariale, IRPP, CSS, Acompte, Autres retenues, Net à payer, et si possible CNSS patronale, TFP, FOPROLOS. Une seule écriture pour le mois (640, 647, 661 / 425, 45311, 432, 437, 427), à la date indiquée ci-dessus.',
+                'caisse' => 'Une opération par ligne : Date, N° pièce, Libellé, Compte (contrepartie), Recette, Dépense. Le compte de caisse est le compte associé au journal (sinon 541).',
+                'libre' => 'Lignes d’écriture : Date, N° pièce, Compte, Libellé, Débit, Crédit. Les lignes de même n° de pièce forment une écriture, qui doit être équilibrée (sans n° de pièce, une écriture se ferme dès qu’elle s’équilibre).',
+            ];
+        @endphp
+        <x-modal name="import-excel" title="Importer un tableau Excel dans un journal" size="max-w-2xl">
+            <form method="POST" action="{{ route('compta.import-excel') }}" enctype="multipart/form-data" class="space-y-4"
+                  x-data="{ j: @js((string) $jImport), types: @js($typesJ), t: @js(old('type', $typesJ[$jImport] ?? 'libre')), aides: @js($aides), envoi: false, modele: @js(url('comptabilite/import-excel/modele')) }"
+                  @submit="envoi = true">@csrf
+                <div class="grid gap-4 md:grid-cols-2">
+                    <div><label class="label" for="ix-j">Journal *</label>
+                        <select id="ix-j" name="journal" class="input" x-model="j" @change="t = types[j] || 'libre'" required>@foreach($journaux as $k => $l)<option value="{{ $k }}">{{ $k }} — {{ $l }}</option>@endforeach</select></div>
+                    <div><label class="label" for="ix-t">Tableau *</label>
+                        <select id="ix-t" name="type" class="input" x-model="t" required>@foreach(\App\Services\ImportJournal::TYPES as $k => $l)<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></div>
+                    <div><label class="label" for="ix-d">Date de l’écriture <span x-show="t === 'paie'">*</span></label>
+                        <input id="ix-d" type="date" name="date" value="{{ old('date') }}" class="input" :required="t === 'paie'">
+                        <p class="mt-1 text-xs text-slate-500" x-text="t === 'paie' ? 'Fin du mois de paie, si le tableau n’a pas de colonne Date.' : 'Facultative : appliquée aux lignes sans date.'"></p></div>
+                    <div><label class="label" for="ix-f">Fichier (Excel ou CSV) *</label>
+                        <input id="ix-f" type="file" name="fichier" class="input" accept=".xlsx,.xls,.ods,.csv,.txt" required></div>
+                </div>
+                <div class="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/40 dark:text-slate-300">
+                    <p x-text="aides[t]"></p>
+                    <a :href="modele + '/' + t" class="mt-2 inline-flex items-center gap-1 font-medium text-brand-600 hover:underline"><x-icon name="download" class="h-3.5 w-3.5"/> Télécharger le modèle de ce tableau</a>
+                </div>
+                <ul class="list-disc space-y-1 pl-5 text-xs text-slate-500">
+                    <li>L’en-tête du tableau est reconnu automatiquement (ordre des colonnes libre) ; les lignes de total sont ignorées.</li>
+                    <li>Tout le fichier est contrôlé avant l’enregistrement : à la moindre erreur (compte absent du plan, pièce déséquilibrée, date invalide), rien n’est comptabilisé.</li>
+                    <li>Les écritures importées forment un lot (Journal par lot) et peuvent être supprimées une à une.</li>
+                </ul>
+                <div class="flex justify-end"><button class="btn-primary" :disabled="envoi"><x-icon name="upload" class="h-4 w-4"/> <span x-text="envoi ? 'Import en cours…' : 'Importer et comptabiliser'"></span></button></div>
+            </form>
+        </x-modal>
+        @endif
+        <x-modal name="journaux" title="Journaux du dossier" size="max-w-3xl">
             @php $ajoutes = array_column(\App\Models\Ecriture::journauxAjoutes($client->id), 'code'); $comptesJ = \App\Models\Ecriture::comptesJournaux($client->id); @endphp
             <datalist id="cpts-jn" data-plan>@foreach($plan as $n => $lib)<option value="{{ $n }}">{{ $lib }}</option>@endforeach</datalist>
             <form id="jn-comptes" method="POST" action="{{ route('compta.journaux') }}">@csrf</form>
@@ -162,7 +203,11 @@
             <table class="w-full text-sm">
                 <thead><tr class="border-b border-slate-200 text-left text-xs uppercase text-slate-500 dark:border-slate-700"><th class="py-2">Code</th><th>Libellé</th><th class="w-44">Compte associé</th><th></th></tr></thead>
                 @foreach($journaux as $k => $l)
-                    <tr class="border-b border-slate-100 dark:border-slate-800"><td class="py-1.5 font-mono">{{ $k }}</td><td>{{ $l }}</td>
+                    @php $estAjoute = in_array((string) $k, $ajoutes, true); @endphp
+                    <tr class="border-b border-slate-100 dark:border-slate-800">
+                        <td class="w-28 py-1 pr-2">@if($chef && $estAjoute)<input form="jn-comptes" name="codes[{{ $k }}]" value="{{ $k }}" maxlength="10" class="input !py-1 font-mono uppercase" required aria-label="Code du journal {{ $k }}">
+                            @else<span class="font-mono" @if(! $estAjoute) title="Code standard : utilisé par les comptabilisations automatiques, il ne se modifie pas" @endif>{{ $k }}</span>@endif</td>
+                        <td class="py-1 pr-2">@if($chef)<input form="jn-comptes" name="libelles[{{ $k }}]" value="{{ $l }}" maxlength="60" class="input !py-1" @if(! $estAjoute) placeholder="{{ \App\Models\Ecriture::JOURNAUX[$k] ?? '' }}" @endif aria-label="Libellé du journal {{ $k }}">@else{{ $l }}@endif</td>
                         <td class="py-1">@if($chef)<input form="jn-comptes" name="comptes[{{ $k }}]" value="{{ $comptesJ[$k] ?? '' }}" list="cpts-jn" class="input !py-1 font-mono" placeholder="—" data-compte autocomplete="off" aria-label="Compte associé au journal {{ $k }}">
                             @else<span class="font-mono">{{ $comptesJ[$k] ?? '—' }}</span>@endif
                             @if(isset($comptesJ[$k]))<p class="truncate text-xs text-slate-400" data-compte-libelle>{{ \App\Services\Compta::libelle((string) $comptesJ[$k]) }}</p>@endif</td>
@@ -172,14 +217,14 @@
                 @endforeach
             </table>
             @if($chef)
-                <div class="mt-3 flex justify-end"><button form="jn-comptes" class="btn-secondary btn-sm"><x-icon name="check" class="h-4 w-4"/> Enregistrer les comptes associés</button></div>
+                <div class="mt-3 flex justify-end"><button form="jn-comptes" class="btn-secondary btn-sm"><x-icon name="check" class="h-4 w-4"/> Enregistrer les journaux</button></div>
                 <form method="POST" action="{{ route('compta.journaux') }}" class="mt-4 grid grid-cols-12 items-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">@csrf
                     <div class="col-span-2"><label class="label" for="jn-code">Code</label><input id="jn-code" name="code" class="input font-mono uppercase" maxlength="10" placeholder="BQ2" required></div>
                     <div class="col-span-5"><label class="label" for="jn-lib">Libellé</label><input id="jn-lib" name="libelle" class="input" maxlength="60" placeholder="Banque BIAT" required></div>
                     <div class="col-span-3"><label class="label" for="jn-cpt">Compte associé</label><input id="jn-cpt" name="compte" list="cpts-jn" class="input font-mono" placeholder="5322" data-compte autocomplete="off"></div>
                     <div class="col-span-2"><button class="btn-primary w-full"><x-icon name="plus" class="h-4 w-4"/> Ajouter</button></div>
                 </form>
-                <p class="mt-2 text-xs text-slate-400">Le compte associé (banque, caisse…) est proposé en première ligne des écritures saisies dans le journal. Un journal ajouté ne peut être retiré que s’il ne contient aucune écriture.</p>
+                <p class="mt-2 text-xs text-slate-400">Le libellé de chaque journal se modifie dans le tableau ; le code aussi pour un journal ajouté : ses écritures, relevés et modèles passent au nouveau code. Les codes standard (ACH, VTE, BQ, PAI…) restent fixes car l’application y comptabilise automatiquement. Le compte associé (banque, caisse…) est proposé en première ligne des écritures saisies dans le journal. Un journal ajouté ne peut être retiré que s’il ne contient aucune écriture.</p>
             @endif
         </x-modal>
 
@@ -206,15 +251,32 @@
         @include('compta._grand-livre')
 
     @elseif($tab === 'plan')
+        @php $propres = \App\Models\Compte::where('client_id', $client->id)->pluck('numero')->flip(); @endphp
         <div class="grid gap-6 lg:grid-cols-3">
-            <div class="card lg:col-span-2"><div class="card-h"><h2 class="card-t">Plan comptable</h2><span class="text-xs text-slate-400">Plan comptable tunisien (système comptable des entreprises) · {{ count($plan) }} comptes</span></div>
-                <div class="max-h-[70vh] overflow-y-auto"><table class="tbl"><tbody>@foreach($plan as $n => $l)<tr><td class="w-24 font-mono text-xs">{{ $n }}</td><td>{{ $l }}</td></tr>@endforeach</tbody></table></div></div>
-            <form method="POST" action="{{ route('compta.comptes.store') }}" class="card card-b space-y-3 self-start">@csrf
-                <h2 class="card-t">Ajouter un compte</h2>
-                <x-field label="Numéro" name="numero" required placeholder="6011"/>
-                <x-field label="Libellé" name="libelle" required/>
-                <button class="btn-primary w-full">Ajouter</button>
-            </form>
+            <div class="card lg:col-span-2" x-data="{ q: '' }"><div class="card-h"><h2 class="card-t">Plan comptable</h2><span class="text-xs text-slate-400">Plan comptable tunisien (système comptable des entreprises) · {{ count($plan) }} comptes @if($propres->count())· dont {{ $propres->count() }} propres au dossier @endif</span></div>
+                <div class="border-b border-slate-100 px-4 py-2 dark:border-slate-800"><input x-model="q" class="input !py-1" placeholder="Rechercher un compte (numéro ou intitulé)…" aria-label="Rechercher un compte"></div>
+                <div class="max-h-[70vh] overflow-y-auto"><table class="tbl"><tbody>@foreach($plan as $n => $l)<tr x-show="! q || @js(mb_strtolower($n.' '.$l)).includes(q.toLowerCase())"><td class="w-24 font-mono text-xs">{{ $n }}</td><td>{{ $l }}@if(isset($propres[$n])) <span class="badge-blue !py-0 text-[10px]" title="Compte importé pour ce dossier">dossier</span>@endif</td></tr>@endforeach</tbody></table></div></div>
+            <div class="space-y-6 self-start">
+                <form method="POST" action="{{ route('compta.comptes.store') }}" class="card card-b space-y-3">@csrf
+                    <h2 class="card-t">Ajouter un compte</h2>
+                    <x-field label="Numéro" name="numero" required placeholder="6011"/>
+                    <x-field label="Libellé" name="libelle" required/>
+                    <button class="btn-primary w-full">Ajouter</button>
+                </form>
+                <form method="POST" action="{{ route('compta.plan.importer') }}" enctype="multipart/form-data" class="card card-b space-y-3" x-data="{ envoi: false }" @submit="envoi = true">@csrf
+                    <h2 class="card-t">Importer un plan comptable</h2>
+                    <p class="text-xs text-slate-500">Pour le dossier <b>{{ $client->nom }}</b> seulement : fichier Excel ou CSV avec une colonne « Compte » et une colonne « Intitulé ». Les comptes du cabinet identiques sont ignorés ; un intitulé différent s’applique à ce dossier.</p>
+                    <input type="file" name="fichier" accept=".xlsx,.xls,.ods,.csv,.txt" class="input" required aria-label="Fichier du plan comptable">
+                    <button class="btn-primary w-full" :disabled="envoi"><x-icon name="upload" class="h-4 w-4"/> <span x-text="envoi ? 'Import en cours…' : 'Importer le plan comptable'"></span></button>
+                    <a href="{{ route('compta.plan.modele') }}" class="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline"><x-icon name="download" class="h-3.5 w-3.5"/> Modèle de fichier</a>
+                </form>
+                @if($chef && $propres->count())
+                    <form method="POST" action="{{ route('compta.plan.retirer') }}" class="card card-b space-y-2" onsubmit="return confirm('Retirer les comptes propres au dossier qui ne sont utilisés par aucune écriture ?')">@csrf
+                        <p class="text-xs text-slate-500">{{ $propres->count() }} compte(s) propre(s) à ce dossier.</p>
+                        <button class="btn-secondary w-full !text-rose-600"><x-icon name="trash" class="h-4 w-4"/> Retirer les comptes du dossier non utilisés</button>
+                    </form>
+                @endif
+            </div>
         </div>
 
     @elseif($tab === 'vte')

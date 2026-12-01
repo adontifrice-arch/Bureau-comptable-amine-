@@ -118,7 +118,7 @@
         @if(session('err') || $errors->any())
             <div class="no-print mb-5 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-200">
                 <x-icon name="alert" class="mt-0.5 h-4 w-4 shrink-0"/>
-                <div>{{ session('err') ?? 'Veuillez corriger les champs signalés.' }}
+                <div class="whitespace-pre-line">{{ session('err') ?? 'Veuillez corriger les champs signalés.' }}
                     @if($errors->any() && !session('err'))<ul class="mt-1 list-disc pl-4 text-xs">@foreach($errors->all() as $e)<li>{{ $e }}</li>@endforeach</ul>@endif
                 </div>
             </div>

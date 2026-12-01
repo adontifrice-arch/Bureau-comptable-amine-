@@ -100,6 +100,15 @@ class ComptaController extends Controller
                     ->when($data['filtreLettrage'] === 'oui', fn ($q) => $q->whereNotNull('ecriture_lignes.lettre'))
                     ->orderBy('ecritures.date')->orderBy('ecritures.id')
                     ->select('ecriture_lignes.id', 'ecritures.id as ecriture_id', 'ecritures.date', 'ecritures.journal', 'ecritures.libelle', 'ecriture_lignes.compte', 'debit', 'credit', 'ecriture_lignes.lettre')->get() : collect();
+                // À-nouveaux : solde d'ouverture au 01/01 de chaque compte affiché (reprise de la balance N-1, écritures des exercices
+                // antérieurs ; résultat antérieur au 121, comme la balance), en tête du grand livre (vue « Toutes les lignes »).
+                if ($cpt && $data['filtreLettrage'] === 'tous') {
+                    $an = collect(Compta::balance($client->id, $annee))
+                        ->filter(fn ($b) => ($data['exact'] ? $b['compte'] === (string) $cpt : str_starts_with($b['compte'], (string) $cpt)) && ($b['rd'] > 0 || $b['rc'] > 0))
+                        ->map(fn ($b) => (object) ['id' => null, 'ecriture_id' => null, 'date' => $annee.'-01-01', 'journal' => 'AN', 'an' => true,
+                            'libelle' => 'À-nouveaux — solde d’ouverture au 01/01/'.$annee, 'compte' => $b['compte'], 'debit' => $b['rd'], 'credit' => $b['rc'], 'lettre' => null]);
+                    $data['mouvements'] = $an->values()->concat($data['mouvements']);
+                }
             }
         } elseif ($tab === 'corb') {
             // Pièces supprimées : écritures restaurables
@@ -271,11 +280,38 @@ class ComptaController extends Controller
         abort_unless($client, 404);
         $J = Ecriture::journauxAjoutes($client->id);
         $comptes = Ecriture::comptesJournaux($client->id);
-        if ($r->has('comptes')) {
-            $d = $r->validate(['comptes' => 'array', 'comptes.*' => 'nullable|regex:/^\d{1,10}$/'], ['comptes.*.regex' => 'Un compte associé ne comporte que des chiffres (10 au plus).']);
-            Ecriture::enregistrerComptesJournaux($client->id, array_intersect_key((array) $d['comptes'], Ecriture::journaux($client->id)));
-            $this->log('Comptes associés aux journaux', $client->id);
-            return back()->with('ok', 'Comptes associés aux journaux enregistrés.');
+        if ($r->has('comptes') || $r->has('libelles')) {
+            // Tableau des journaux : code (journaux ajoutés), libellé et compte associé de chaque journal
+            $r->merge(['codes' => array_map(fn ($c) => mb_strtoupper(trim((string) $c)), (array) $r->input('codes', []))]);
+            $d = $r->validate(['comptes' => 'array', 'comptes.*' => 'nullable|regex:/^\d{1,10}$/', 'libelles' => 'array', 'libelles.*' => 'nullable|max:60',
+                'codes' => 'array', 'codes.*' => 'required|regex:/^[A-Z0-9]{1,10}$/'],
+                ['comptes.*.regex' => 'Un compte associé ne comporte que des chiffres (10 au plus).', 'libelles.*.max' => 'Un libellé de journal compte 60 caractères au plus.',
+                    'codes.*.required' => 'Le code d’un journal ne peut pas être vide.', 'codes.*.regex' => 'Le code d’un journal ne comporte que des lettres et des chiffres (10 au plus).']);
+            $codesAjoutes = array_column($J, 'code');
+            $renommes = [];
+            foreach ((array) ($d['codes'] ?? []) as $ancien => $nouveau) {
+                $ancien = (string) $ancien;
+                if (! in_array($ancien, $codesAjoutes, true) || $nouveau === $ancien) continue;
+                if (isset(Ecriture::JOURNAUX[$nouveau]) || in_array($nouveau, $codesAjoutes, true) || in_array($nouveau, $renommes, true)) {
+                    return back()->with('err', 'Le code '.$nouveau.' est déjà utilisé par un autre journal du dossier.');
+                }
+                $renommes[$ancien] = $nouveau;
+            }
+            $libelles = array_map(fn ($l) => trim((string) $l), (array) ($d['libelles'] ?? []));
+            DB::transaction(function () use ($client, $J, $renommes, $libelles, $d, $comptes) {
+                // Journaux standard : libellé seulement (leur code est utilisé par les comptabilisations automatiques)
+                Ecriture::enregistrerLibellesStandard($client->id, array_intersect_key($libelles, Ecriture::JOURNAUX) + Ecriture::libellesStandard($client->id));
+                // Journaux ajoutés : code et libellé
+                $J = array_map(fn ($x) => ['code' => $renommes[$x['code']] ?? $x['code'], 'libelle' => ($libelles[$x['code']] ?? '') !== '' ? $libelles[$x['code']] : $x['libelle']], $J);
+                foreach ($renommes as $ancien => $nouveau) Ecriture::renommerJournal($client->id, $ancien, $nouveau);
+                Ecriture::enregistrerJournaux($client->id, $J);
+                $nouveauxComptes = array_key_exists('comptes', $d) ? (array) $d['comptes'] : $comptes;
+                $cles = [];
+                foreach ($nouveauxComptes as $k => $c) $cles[$renommes[$k] ?? $k] = $c;
+                Ecriture::enregistrerComptesJournaux($client->id, array_intersect_key($cles, Ecriture::journaux($client->id)));
+            });
+            $this->log('Journaux du dossier modifiés'.($renommes ? ' ('.collect($renommes)->map(fn ($n, $a) => $a.' → '.$n)->implode(', ').')' : ''), $client->id);
+            return back()->with('ok', 'Journaux enregistrés.'.($renommes ? ' Codes modifiés : '.collect($renommes)->map(fn ($n, $a) => $a.' → '.$n)->implode(', ').' (écritures et relevés du journal compris).' : ''));
         }
         if ($r->filled('retirer')) {
             $code = (string) $r->input('retirer');
@@ -312,7 +348,9 @@ class ComptaController extends Controller
     /** Ajout d'un compte (onglet Plan comptable, ou création d'un sous-compte depuis un champ de saisie : réponse JSON). */
     public function compteStore(Request $r)
     {
-        $d = $r->validate(['numero' => 'required|regex:/^\d{1,10}$/|'.unique_cab('comptes', 'numero'), 'libelle' => 'required|max:255'],
+        $dossier = Compta::dossierCourant();
+        $d = $r->validate(['numero' => ['required', 'regex:/^\d{1,10}$/', \Illuminate\Validation\Rule::unique('comptes', 'numero')->where('cabinet_id', \App\Support\CabinetCourant::id() ?? 0)
+                ->where(fn ($q) => $q->whereNull('client_id')->when($dossier, fn ($q, $c) => $q->orWhere('client_id', $c)))], 'libelle' => 'required|max:255'],
             ['numero.regex' => 'Le numéro de compte ne comporte que des chiffres (10 au plus).', 'numero.unique' => 'Ce compte existe déjà dans le plan comptable.']);
         $d['libelle'] = trim($d['libelle']);
         Compte::create($d + ['personnalise' => true]);

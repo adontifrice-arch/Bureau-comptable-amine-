@@ -12,12 +12,35 @@ use Illuminate\Support\Facades\DB;
 /** Calculs comptables : balance, états financiers (repris du prototype). */
 class Compta
 {
-    public static function plan(): array
+    /**
+     * Plan comptable du dossier : comptes communs au cabinet, plus les comptes importés pour ce dossier
+     * (dossier courant par défaut), qui l'emportent sur un compte commun de même numéro.
+     */
+    public static function plan(?int $client = null): array
     {
-        return Compte::orderBy('numero')->pluck('libelle', 'numero')->all();
+        $client ??= self::dossierCourant();
+        return Compte::where(fn ($q) => $q->whereNull('client_id')->when($client, fn ($q, $c) => $q->orWhere('client_id', $c)))
+            ->orderBy('numero')->orderByRaw('client_id IS NOT NULL')->pluck('libelle', 'numero')->all();
     }
 
-    /** Libellés des comptes mis en cache, par cabinet. */
+    /** Dossier ouvert dans la session (null hors requête web ou sans dossier). */
+    public static function dossierCourant(): ?int
+    {
+        try {
+            $d = app()->bound('session') ? session('dossier') : null;
+        } catch (\Throwable) {
+            $d = null;
+        }
+        return $d ? (int) $d : null;
+    }
+
+    /** Clé du cache des libellés : cabinet et dossier courants. */
+    private static function clePlan(): string
+    {
+        return (CabinetCourant::id() ?? 0).'|'.(self::dossierCourant() ?? 0);
+    }
+
+    /** Libellés des comptes mis en cache, par cabinet et par dossier. */
     private static array $plans = [];
 
     /** À appeler quand le plan comptable change (installation, ajout ou modification d'un compte). */
@@ -28,7 +51,7 @@ class Compta
 
     public static function libelle(string $cpt): string
     {
-        $p = self::$plans[CabinetCourant::id() ?? 0] ??= static::plan();
+        $p = self::$plans[self::clePlan()] ??= static::plan();
         if (isset($p[$cpt])) return $p[$cpt];
         for ($i = strlen($cpt) - 1; $i >= 2; $i--) if (isset($p[substr($cpt, 0, $i)])) return $p[substr($cpt, 0, $i)];
         return '';
@@ -40,7 +63,7 @@ class Compta
      */
     public static function existe(string $cpt): bool
     {
-        $p = self::$plans[CabinetCourant::id() ?? 0] ??= static::plan();
+        $p = self::$plans[self::clePlan()] ??= static::plan();
         $cpt = trim($cpt);
         if (isset($p[$cpt])) return true;
         $court = rtrim($cpt, '0');
@@ -54,7 +77,7 @@ class Compta
     public static function comptesInexistants(array $comptes): array
     {
         if (! static::$controleComptes) return [];
-        if (! (self::$plans[CabinetCourant::id() ?? 0] ??= static::plan())) return [];     // plan non installé : rien à contrôler
+        if (! (self::$plans[self::clePlan()] ??= static::plan())) return [];     // plan non installé : rien à contrôler
         return array_values(array_unique(array_filter(array_map(fn ($c) => trim((string) $c), $comptes), fn ($c) => $c !== '' && ! static::existe($c))));
     }
 

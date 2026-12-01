@@ -49,6 +49,7 @@ const echapper = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<
 
 const proposer = (input) => {
     fermer();
+    if (input.dataset.recherche) return;                       // recherche rapide du compte ouverte (saisie par pièce)
     const n = input.value.trim();
     if (!/^\d{1,10}$/.test(n) || existant(n)) return;          // compte existant, éventuellement complété par des zéros
     const par = parent(n);

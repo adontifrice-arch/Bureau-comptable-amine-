@@ -174,13 +174,13 @@ class SaisieRapideTest extends TestCase
             ."10/03/2026;CHEQUE 4521 STEG;120,000;\n15/03/2026;PRLV CNSS;300,000;\n20/03/2026;OPERATION INCONNUE;50,000;\n";
         $fichier = fn () => UploadedFile::fake()->createWithContent('releve-mars.csv', $csv);
 
-        $this->actingAs($this->collab)->post(route('compta.releves.importer'), ['fichier' => $fichier()])->assertRedirect()->assertSessionHas('ok');
+        $this->actingAs($this->collab)->post(route('compta.releves.importer'), ['journal' => 'BQ', 'mois' => '2026-01', 'fichier' => $fichier()])->assertRedirect()->assertSessionHas('ok');
         $l = ReleveLigne::orderBy('date')->get();
         $this->assertSame(['461', '6278', '4011', '45311', '461'], $l->pluck('compte')->all());       // règle « frais » (casse ignorée), fournisseur STEG du modèle, règle CNSS, sinon attente
         $this->assertSame(1191.0, $l[0]->credit);
 
         // Réimport : tout est écarté
-        $this->post(route('compta.releves.importer'), ['fichier' => $fichier()])->assertSessionHas('ok');
+        $this->post(route('compta.releves.importer'), ['journal' => 'BQ', 'mois' => '2026-01', 'fichier' => $fichier()])->assertSessionHas('ok');
         $this->assertSame(5, ReleveLigne::count());
 
         // Un collaborateur sans droit de valider affecte, le chef comptabilise
@@ -212,7 +212,7 @@ class SaisieRapideTest extends TestCase
     public function test_ligne_au_sens_incertain_a_confirmer_avant_comptabilisation(): void
     {
         $f = UploadedFile::fake()->createWithContent('releve.txt', "Relevé\n12/03/2026 OPERATION 42 75,000\n13/03/2026 VERSEMENT ESPECES 500,000\n");
-        $this->post(route('compta.releves.importer'), ['fichier' => $f])->assertSessionHas('ok');
+        $this->post(route('compta.releves.importer'), ['journal' => 'BQ', 'mois' => '2026-01', 'fichier' => $f])->assertSessionHas('ok');
         $l = ReleveLigne::orderBy('date')->get();
         $this->assertSame([true, false], $l->pluck('sens_incertain')->all());
 
@@ -226,13 +226,13 @@ class SaisieRapideTest extends TestCase
     public function test_operations_identiques_conservees_et_comptabilisation_de_tout_le_releve(): void
     {
         $csv = "Date;Libellé;Débit;Crédit\n02/01/2026;REM TPE;;7,000\n02/01/2026;REM TPE;;7,000\n02/01/2026;COMM REM TPE 123;0,780;\n";
-        $this->post(route('compta.releves.importer'), ['fichier' => UploadedFile::fake()->createWithContent('janvier.csv', $csv)])->assertSessionHas('ok');
+        $this->post(route('compta.releves.importer'), ['journal' => 'BQ', 'mois' => '2026-01', 'fichier' => UploadedFile::fake()->createWithContent('janvier.csv', $csv)])->assertSessionHas('ok');
         $this->assertSame(3, ReleveLigne::count());                                    // deux encaissements identiques : deux lignes
         $this->assertSame('6278', ReleveLigne::where('debit', '>', 0)->value('compte'));   // règle par défaut « COMM »
         $this->assertSame(['411000'], ReleveLigne::where('credit', '>', 0)->distinct()->pluck('compte')->all());   // règle par défaut « REM TPE »
 
         // Réimport du même relevé avec une opération de plus : seule la nouvelle entre
-        $this->post(route('compta.releves.importer'), ['fichier' => UploadedFile::fake()->createWithContent('janvier-bis.csv', $csv."03/01/2026;REM TPE;;9,000\n")]);
+        $this->post(route('compta.releves.importer'), ['journal' => 'BQ', 'mois' => '2026-01', 'fichier' => UploadedFile::fake()->createWithContent('janvier-bis.csv', $csv."03/01/2026;REM TPE;;9,000\n")]);
         $this->assertSame(4, ReleveLigne::count());
 
         $this->post(route('compta.releves.lignes'), ['action' => 'comptabiliser_tout'])->assertSessionHas('ok');
@@ -243,8 +243,8 @@ class SaisieRapideTest extends TestCase
 
     public function test_fichier_illisible_ou_format_refuse(): void
     {
-        $this->post(route('compta.releves.importer'), ['fichier' => UploadedFile::fake()->createWithContent('vide.csv', "a;b\n1;2\n")])->assertSessionHas('err');
-        $this->post(route('compta.releves.importer'), ['fichier' => UploadedFile::fake()->create('releve.exe', 10)])->assertSessionHasErrors('fichier');
+        $this->post(route('compta.releves.importer'), ['journal' => 'BQ', 'mois' => '2026-01', 'fichier' => UploadedFile::fake()->createWithContent('vide.csv', "a;b\n1;2\n")])->assertSessionHas('err');
+        $this->post(route('compta.releves.importer'), ['journal' => 'BQ', 'mois' => '2026-01', 'fichier' => UploadedFile::fake()->create('releve.exe', 10)])->assertSessionHasErrors('fichier');
         $this->assertSame(0, ReleveLigne::count());
     }
 }

@@ -18,7 +18,7 @@ class Compte extends Model
     /** Installe le plan comptable tunisien (config cabinet.PCN) dans un cabinet, sans toucher aux comptes déjà présents. */
     public static function installerPlan(int $cabinet): int
     {
-        $existants = DB::table('comptes')->where('cabinet_id', $cabinet)->pluck('numero')->flip();
+        $existants = DB::table('comptes')->where('cabinet_id', $cabinet)->whereNull('client_id')->pluck('numero')->flip();
         $lignes = collect(config('cabinet.PCN'))->reject(fn ($c) => isset($existants[$c[0]]))
             ->map(fn ($c) => ['cabinet_id' => $cabinet, 'numero' => $c[0], 'libelle' => $c[1], 'personnalise' => false])->values();
         foreach ($lignes->chunk(200) as $lot) DB::table('comptes')->insert($lot->values()->all());

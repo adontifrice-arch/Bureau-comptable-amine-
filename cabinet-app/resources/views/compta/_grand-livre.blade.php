@@ -82,7 +82,15 @@
                 </div>
             @endif
             <div class="card overflow-x-auto"><table class="tbl"><thead><tr>@if($lettrable)<th class="w-8"></th>@endif<th>Date</th><th>Jnl</th><th>Compte</th><th>Libellé</th><th>Lettre</th><th class="text-right">Débit</th><th class="text-right">Crédit</th><th class="text-right">Solde</th></tr></thead><tbody>
-                @forelse($mouvements as $m) @php $s += $m->debit - $m->credit; $fiche = route('compta.ecritures.show', [$m->ecriture_id, 'retour' => request()->fullUrl()]); @endphp
+                @forelse($mouvements as $m) @php $s += $m->debit - $m->credit; @endphp
+                    @if($m->an ?? false)
+                    <tr class="bg-amber-50/70 italic dark:bg-amber-900/10" title="Solde d’ouverture : reprise de la balance {{ $annee - 1 }} et écritures des exercices antérieurs">
+                        @if($lettrable)<td></td>@endif
+                        <td>{{ dfr($m->date) }}</td><td><span class="badge-amber !py-0">AN</span></td><td class="font-mono text-xs">{{ $m->compte }}</td><td class="font-medium">{{ $m->libelle }}</td><td></td>
+                        <td class="num">{{ n3($m->debit) }}</td><td class="num">{{ n3($m->credit) }}</td><td class="num">{{ tnd($s, false) }}</td></tr>
+                    @continue
+                    @endif
+                    @php $fiche = route('compta.ecritures.show', [$m->ecriture_id, 'retour' => request()->fullUrl()]); @endphp
                     <tr class="cursor-pointer hover:bg-brand-50/60 dark:hover:bg-slate-800/40" ondblclick="if (! event.target.closest('input, button, a')) window.location = {{ \Illuminate\Support\Js::from($fiche) }}" title="Double-clic : ouvrir l’écriture">
                         @if($lettrable)<td>@unless($m->lettre)<input type="checkbox" name="lignes[]" value="{{ $m->id }}" class="rounded border-slate-300 text-brand-600" @change="basculer({{ $m->id }}, {{ (float) $m->debit }}, {{ (float) $m->credit }}, $event.target.checked)" aria-label="Lettrer cette ligne">@endunless</td>@endif
                         <td>{{ dfr($m->date) }}</td><td>{{ $m->journal }}</td><td class="font-mono text-xs">{{ $m->compte }}</td><td><a href="{{ $fiche }}" class="hover:underline">{{ $m->libelle }}</a></td>
@@ -95,6 +103,7 @@
             </table></div>
             @if($lettrable)<p class="mt-2 text-xs text-slate-500">Lettrage : cochez des lignes non lettrées dont les débits égalent les crédits (une facture et son règlement), puis « Lettrer la sélection ». ✕ retire une lettre.</p>@endif
         </form>
+        @if($mouvements->contains(fn ($m) => $m->an ?? false))<p class="mt-1 text-xs text-slate-500">Les lignes <span class="badge-amber !py-0">AN</span> portent les à-nouveaux : solde d’ouverture au 01/01/{{ $annee }} de chaque compte (reprise de la balance {{ $annee - 1 }} ou écritures des exercices antérieurs). Elles sont comprises dans les totaux et le solde.</p>@endif
         @if($exact && $peutModifier)
             @foreach($mouvements->pluck('lettre')->filter()->unique() as $l)
                 <form id="delettrer-{{ $l }}" method="POST" action="{{ route('compta.lettrage.retirer') }}" onsubmit="return confirm('Délettrer « {{ $l }} » sur le compte {{ $compte }} ?')">@csrf<input type="hidden" name="compte" value="{{ $compte }}"><input type="hidden" name="lettre" value="{{ $l }}"></form>

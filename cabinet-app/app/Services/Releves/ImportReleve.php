@@ -22,7 +22,7 @@ use RuntimeException;
 class ImportReleve
 {
     /** @return array{0: Releve, 1: int, 2: ?array} le relevé créé, le nombre de lignes déjà importées écartées, le contrôle des totaux (PDF) */
-    public static function importer(Client $client, UploadedFile $fichier, ?int $user): array
+    public static function importer(Client $client, UploadedFile $fichier, ?int $user, string $journal = 'BQ', ?string $mois = null): array
     {
         $ext = strtolower($fichier->getClientOriginalExtension());
         if (! in_array($ext, LecteurReleve::EXTENSIONS, true)) {
@@ -49,7 +49,7 @@ class ImportReleve
         $banque = Saisie::banque($client->id);
         $proposer = self::proposeur($client->id, $banque);
         $cle = fn ($date, $libelle, $debit, $credit) => $date.'|'.$libelle.'|'.number_format((float) $debit, 3, '.', '').'|'.number_format((float) $credit, 3, '.', '');
-        return DB::transaction(function () use ($client, $fichier, $user, $methode, $lignes, $banque, $proposer, $cle, $controle) {
+        return DB::transaction(function () use ($client, $fichier, $user, $methode, $lignes, $banque, $proposer, $cle, $controle, $journal, $mois) {
             // Opérations déjà importées (relevés précédents), comptées : deux opérations identiques d'un même relevé restent deux lignes
             $dejaLa = [];
             $dates = array_column($lignes, 'date');
@@ -57,7 +57,7 @@ class ImportReleve
                 ->each(function ($l) use (&$dejaLa, $cle) { $k = $cle($l->date->format('Y-m-d'), $l->libelle, $l->debit, $l->credit); $dejaLa[$k] = ($dejaLa[$k] ?? 0) + 1; });
 
             $releve = Releve::create(['client_id' => $client->id, 'nom_fichier' => Str::limit($fichier->getClientOriginalName(), 250, ''),
-                'fichier' => $fichier->store('releves/'.CabinetCourant::exiger()), 'compte_banque' => $banque['compte'] ?: '532',
+                'fichier' => $fichier->store('releves/'.CabinetCourant::exiger()), 'compte_banque' => \App\Models\Ecriture::compteBanque($client->id, $journal), 'journal' => $journal, 'mois' => $mois,
                 'methode' => $methode, 'importe_par' => $user]);
             $doublons = 0; $maintenant = now();
             $nouvelles = [];

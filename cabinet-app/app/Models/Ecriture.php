@@ -19,9 +19,36 @@ class Ecriture extends Model
     /** Journaux du dossier : journaux standard, puis ceux ajoutés au dossier (code => libellé). */
     public static function journaux(?int $client): array
     {
-        $j = self::JOURNAUX;
+        $j = array_replace(self::JOURNAUX, array_intersect_key(self::libellesStandard($client), self::JOURNAUX));
         foreach (self::journauxAjoutes($client) as $x) $j[$x['code']] ??= $x['libelle'];
         return $j;
+    }
+
+    /** Libellés des journaux standard modifiés pour le dossier (code => libellé). */
+    public static function libellesStandard(?int $client): array
+    {
+        return $client ? array_filter((array) Setting::get('journaux_libelles.'.$client, []), fn ($l) => trim((string) $l) !== '') : [];
+    }
+
+    public static function enregistrerLibellesStandard(int $client, array $libelles): void
+    {
+        Setting::put('journaux_libelles.'.$client, array_filter(array_intersect_key($libelles, self::JOURNAUX), fn ($l, $k) => trim((string) $l) !== '' && $l !== self::JOURNAUX[$k], ARRAY_FILTER_USE_BOTH));
+    }
+
+    /**
+     * Change le code d'un journal ajouté au dossier : écritures (supprimées comprises), relevés, modèles de factures
+     * et écritures proposées passent au nouveau code ; la numérotation des pièces continue.
+     */
+    public static function renommerJournal(int $client, string $ancien, string $nouveau): void
+    {
+        \Illuminate\Support\Facades\DB::transaction(function () use ($client, $ancien, $nouveau) {
+            static::withTrashed()->where('client_id', $client)->where('journal', $ancien)->update(['journal' => $nouveau]);
+            foreach (['releves', 'modeles_factures', 'ecritures_proposees'] as $table) {
+                if (\Illuminate\Support\Facades\Schema::hasColumn($table, 'journal') && \Illuminate\Support\Facades\Schema::hasColumn($table, 'client_id')) {
+                    \Illuminate\Support\Facades\DB::table($table)->where('client_id', $client)->where('journal', $ancien)->update(['journal' => $nouveau]);
+                }
+            }
+        });
     }
 
     /** Journaux ajoutés au dossier : [['code' => 'BQ2', 'libelle' => 'Banque BIAT'], …]. */
@@ -44,6 +71,22 @@ class Ecriture extends Model
     public static function enregistrerComptesJournaux(int $client, array $comptes): void
     {
         Setting::put('journaux_comptes.'.$client, array_filter(array_map(fn ($c) => trim((string) $c), $comptes), fn ($c) => $c !== ''));
+    }
+
+    /**
+     * Journaux de banque du dossier (code => libellé) : BQ, les journaux dont le code commence par BQ
+     * et ceux associés à un compte de banque (53…).
+     */
+    public static function journauxBanque(?int $client): array
+    {
+        $comptes = self::comptesJournaux($client);
+        return array_filter(self::journaux($client), fn ($l, $k) => str_starts_with((string) $k, 'BQ') || str_starts_with((string) ($comptes[$k] ?? ''), '53'), ARRAY_FILTER_USE_BOTH);
+    }
+
+    /** Compte de banque d'un journal de banque : son compte associé, sinon le compte de banque du paramétrage (532). */
+    public static function compteBanque(int $client, string $journal): string
+    {
+        return (string) (self::comptesJournaux($client)[$journal] ?? '') ?: ((string) (\App\Services\Saisie::banque($client)['compte'] ?? '') ?: '532');
     }
 
     /** Journaux proposés à la saisie d'une écriture manuelle. */
@@ -90,6 +133,7 @@ class Ecriture extends Model
             'immo' => 'Acquisition d’immobilisation'.(($i = Immobilisation::find($id)) ? ' — '.$i->designation : ''),
             'amo' => 'Dotations aux amortissements '.$id,
             'bal' => 'Reprise de la balance '.$id,
+            'imp' => 'Import Excel du '.($this->created_at?->format('d/m/Y') ?? ''),
             'pret' => 'Versement d’un prêt au personnel'.(($p = Pret::with('salarie')->find($id)) ? ' — '.$p->salarie?->nomComplet() : ''),
             default => $this->source,
         };

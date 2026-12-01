@@ -139,6 +139,11 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::post('comptabilite/balance-n1/abandonner', [C\BalanceN1Controller::class, 'abandonner'])->name('compta.balance-n1.abandonner');
     Route::post('comptabilite/balance-n1', [C\BalanceN1Controller::class, 'enregistrer'])->middleware('chef')->name('compta.balance-n1.enregistrer');
     Route::post('comptabilite/comptes', [C\ComptaController::class, 'compteStore'])->name('compta.comptes.store');
+    Route::post('comptabilite/plan/importer', [C\PlanComptableController::class, 'importer'])->name('compta.plan.importer');
+    Route::post('comptabilite/plan/retirer', [C\PlanComptableController::class, 'retirer'])->middleware('chef')->name('compta.plan.retirer');
+    Route::get('comptabilite/plan/modele', [C\PlanComptableController::class, 'modele'])->name('compta.plan.modele');
+    Route::post('comptabilite/import-excel', [C\ImportJournalController::class, 'importer'])->middleware('valideur')->name('compta.import-excel');
+    Route::get('comptabilite/import-excel/modele/{type}', [C\ImportJournalController::class, 'modele'])->name('compta.import-excel.modele');
     Route::get('comptabilite/balance/imprimer', [C\ComptaController::class, 'balancePrint'])->name('compta.balance.print');
     Route::get('comptabilite/balance/export', [C\ComptaController::class, 'balanceCsv'])->name('compta.balance.csv');
     Route::get('comptabilite/grand-livre/imprimer', [C\ComptaController::class, 'grandLivrePrint'])->name('compta.grand-livre.print');
