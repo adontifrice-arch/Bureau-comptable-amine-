@@ -279,6 +279,8 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
 
     // ---------- Déclarations ----------
     Route::get('declarations', [C\DeclarationController::class, 'index'])->name('declarations.index');
+    Route::get('declarations/parametres', [C\DeclarationController::class, 'parametres'])->name('declarations.parametres');
+    Route::post('declarations/parametres', [C\DeclarationController::class, 'parametresStore'])->middleware('chef')->name('declarations.parametres.store');
     Route::post('declarations/enregistrer', [C\DeclarationController::class, 'save'])->name('declarations.save');
     Route::post('declarations/preremplir', [C\DeclarationController::class, 'prefill'])->name('declarations.prefill');
     Route::post('declarations/statut', [C\DeclarationController::class, 'statut'])->name('declarations.statut');

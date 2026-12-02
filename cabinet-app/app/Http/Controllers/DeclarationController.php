@@ -90,6 +90,58 @@ class DeclarationController extends Controller
         return [$client, $type, $periode, $d];
     }
 
+    /** Déclarations → Paramètres : bases de calcul des impôts et taxes (cabinet) et comptes repris dans la déclaration annuelle (dossier). */
+    public function parametres(Request $r)
+    {
+        $client = $this->dossier($r);
+        return view('declarations.parametres', ['client' => $client, 'clients' => Client::orderBy('nom')->get(['id', 'nom']), 'P' => \App\Services\ParametresFiscaux::tout(),
+            'comptesDossier' => $client ? \App\Services\ParametresFiscaux::comptesDossier($client->id) : [], 'cssIr' => (float) Setting::fiscal()['css'],
+            'chef' => $r->user()->estChef()]);
+    }
+
+    public function parametresStore(Request $r)
+    {
+        $PF = \App\Services\ParametresFiscaux::class;
+        $num = 'nullable|numeric|min:0|max:1000000';
+        $regles = ['taux' => 'array', 'taux.*' => 'nullable|numeric|min:0|max:1000', 'bareme' => 'array|max:12', 'bareme.*.haut' => 'nullable|numeric|min:0',
+            'bareme.*.taux' => 'nullable|numeric|min:0|max:100', 'comptes' => 'array', 'comptes.*' => 'nullable|regex:/^\d{2,10}$/',
+            'dossier' => 'array', 'dossier.*' => 'nullable|regex:/^\d{2,10}$/', 'css_ir' => 'nullable|numeric|min:0|max:100'];
+        foreach (['is' => $PF::IS, 'ir' => $PF::IR, 'communs' => $PF::COMMUNS] as $g => $defs) foreach ($defs as $k => $_) $regles["$g.$k"] = $num;
+        $d = $r->validate($regles, ['comptes.*.regex' => 'Un compte ne comporte que des chiffres (2 à 10).', 'dossier.*.regex' => 'Un compte ne comporte que des chiffres (2 à 10).']);
+
+        // Seules les valeurs différentes de la législation par défaut sont enregistrées
+        $P = [];
+        foreach (['is' => $PF::IS, 'ir' => $PF::IR, 'communs' => $PF::COMMUNS] as $g => $defs) {
+            foreach ($defs as $k => [, $def]) {
+                $v = $d[$g][$k] ?? null;
+                if ($v !== null && $v !== '' && abs((float) $v - $def) > 1e-9) $P[$g][$k] = (float) $v;
+            }
+        }
+        $defauts = collect(DeclarationMensuelle::LIGNES)->flatMap(fn ($L) => array_map(fn ($x) => $x[1], $L))->all();
+        foreach ((array) ($d['taux'] ?? []) as $k => $v) {
+            if (! array_key_exists($k, $defauts) || $defauts[$k] === null || $v === null || $v === '') continue;
+            if (abs((float) $v - (float) $defauts[$k]) > 1e-9) $P['taux'][$k] = (float) $v;
+        }
+        // Barème : tranches triées, la dernière sans plafond
+        $T = collect((array) ($d['bareme'] ?? []))->filter(fn ($t) => ($t['taux'] ?? '') !== '' && ($t['taux'] ?? null) !== null)
+            ->map(fn ($t) => [($t['haut'] ?? '') === '' || ($t['haut'] ?? null) === null ? null : (float) $t['haut'], (float) $t['taux']])
+            ->sortBy(fn ($t) => $t[0] ?? INF)->values()->all();
+        if ($T) {
+            if (count(array_filter($T, fn ($t) => $t[0] === null)) !== 1) return back()->withInput()->with('err', 'Barème de l’IR : laissez vide le plafond de la dernière tranche seulement.');
+            $officiel = array_map(fn ($t) => [is_infinite($t[0]) ? null : (float) $t[0], (float) $t[1]], DeclarationAnnuelle::BAREME);
+            if ($T != $officiel) $P['bareme'] = $T;
+        }
+        foreach ($PF::COMPTES as $k => [, $def]) {
+            $v = trim((string) ($d['comptes'][$k] ?? ''));
+            if ($v !== '' && $v !== $def) $P['comptes'][$k] = $v;
+        }
+        $PF::enregistrer($P);
+        if ($client = $this->dossier($r)) $PF::enregistrerComptesDossier($client->id, array_intersect_key(array_map(fn ($v) => trim((string) $v), (array) ($d['dossier'] ?? [])), $PF::COMPTES));
+        if (isset($d['css_ir']) && $d['css_ir'] !== null) Setting::put('fiscal', ['css' => +$d['css_ir']] + Setting::fiscal());
+        $this->log('Paramètres des déclarations modifiés');
+        return back()->with('ok', 'Paramètres des déclarations enregistrés : ils s’appliquent aux calculs des déclarations non verrouillées.');
+    }
+
     public static function calc(string $type, array $f, Client $c): array
     {
         $n = fn ($k) => (float) ($f[$k] ?? 0); $o = [];
@@ -667,8 +719,47 @@ class DeclarationController extends Controller
         } else {
             DeclarationAnnuelle::preremplirIr($f, $c, $y, $P, $tvac, $rf, $L, $V);
         }
+        $repris = self::depuisComptes($f, $c, $y, $mod);
         $d->champs = $f;
-        return 'Pré-remplissage depuis les états financiers '.$y.' et le '.$source.'. Vérifiez chaque rubrique avant le dépôt.';
+        return 'Pré-remplissage depuis les états financiers '.$y.' et le '.$source.'.'.($repris ? ' Repris de la comptabilité : '.implode(' ; ', $repris).'.' : '')
+            .' Vérifiez chaque rubrique avant le dépôt.';
+    }
+
+    /**
+     * Déductions reprises des comptes (Déclarations → Paramètres, par défaut 434100, 647500, 434200 et 434500) : solde débiteur au 31/12
+     * du compte et de ses sous-comptes. Retenues à la source, cotisations sociales des non-salariés (IR), acomptes provisionnels
+     * (une ligne « reprise de la comptabilité », les lignes détaillées saisies à la main sont conservées) et excédent de l'année précédente.
+     * @return string[] rubriques reprises, pour le message
+     */
+    public static function depuisComptes(array &$f, Client $c, int $y, string $mod): array
+    {
+        $cpt = \App\Services\ParametresFiscaux::comptes($c->id);
+        $B = Compta::balance($c->id, $y);
+        $solde = function (string $compte) use ($B): ?float {
+            $racine = strlen(rtrim($compte, '0')) >= 3 ? rtrim($compte, '0') : $compte;
+            $L = array_filter($B, fn ($b) => str_starts_with((string) $b['compte'], $racine));
+            return $L ? r3(array_sum(array_map(fn ($b) => $b['sd'] - $b['sc'], $L))) : null;
+        };
+        $repris = [];
+        foreach (['rs' => 'ded_rs', 'coti' => 'ded_coti', 'exc' => 'ded_exc'] as $k => $champ) {
+            if ($k === 'coti' && $mod === 'is') continue;
+            $m = $solde($cpt[$k]);
+            if ($m === null) continue;                     // compte sans mouvement : rubrique inchangée
+            $f[$champ] = max(0, $m);
+            $repris[] = mb_strtolower(\App\Services\ParametresFiscaux::COMPTES[$k][0]).' '.tnd(max(0, $m)).' (compte '.$cpt[$k].')';
+        }
+        $m = $solde($cpt['acp']);
+        if ($m !== null) {
+            $manuelles = array_values(array_filter((array) ($f['acomptes'] ?? []), fn ($l) => empty($l['auto']) && (float) ($l['montant'] ?? 0) != 0
+                && trim(($l['recette'] ?? '').($l['date'] ?? '').($l['num'] ?? '')) !== ''));     // quittance détaillée saisie à la main
+            if ($manuelles) {
+                $repris[] = 'acomptes : lignes saisies conservées (compte '.$cpt['acp'].' : '.tnd(max(0, $m)).')';
+            } else {
+                $f['acomptes'] = $m > 0 ? [['recette' => '', 'date' => '', 'num' => '', 'montant' => $m, 'auto' => 1]] : [];
+                $repris[] = 'acomptes provisionnels '.tnd(max(0, $m)).' (compte '.$cpt['acp'].')';
+            }
+        }
+        return $repris;
     }
 
     /**

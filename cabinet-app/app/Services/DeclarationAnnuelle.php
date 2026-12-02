@@ -202,8 +202,9 @@ class DeclarationAnnuelle
     public static function calculIs(array $f): array
     {
         $n = fn ($k) => self::n($f, $k);
-        $taux = (float) ($f['taux'] ?? 15);
+        $taux = (float) ($f['taux'] ?? ParametresFiscaux::valeur('is', 'taux'));
         $o = ['taux' => $taux];
+        $p = fn ($k) => ParametresFiscaux::valeur('is', $k);
         $o['ni_tot'] = r3(array_sum(array_map($n, array_keys(self::IS['IV'][2]))));
         $o['reinv_tot'] = self::somme($f, 'reinv', 'deduit');
         $o['impot_calc'] = r3(max(0, $n('benef_net')) * $taux / 100);
@@ -211,8 +212,8 @@ class DeclarationAnnuelle
         // Minimum d'impôt : 0,2 % du chiffre d'affaires local TTC (0,1 % pour l'IS à 10 % ou les produits homologués à marge ≤ 6 %),
         // avec un minimum de 500 D (300 D pour les sociétés à 10 % et les produits homologués) ; exonération possible (création, exonération totale).
         $ca = max(0, $n('ca_min')); $hom = min($ca, max(0, $n('ca_homol')));
-        $min = $taux == 10 ? $ca * 0.001 : ($ca - $hom) * 0.002 + $hom * 0.001;
-        $plancher = ($taux == 10 || ($hom > 0 && $hom >= $ca)) ? 300 : 500;
+        $min = $taux == 10 ? $ca * $p('min_taux_reduit') / 100 : ($ca - $hom) * $p('min_taux') / 100 + $hom * $p('min_taux_reduit') / 100;
+        $plancher = ($taux == 10 || ($hom > 0 && $hom >= $ca)) ? $p('min_plancher_reduit') : $p('min_plancher');
         $o['min_ca'] = ! empty($f['exo_min']) ? 0.0 : r3(max($min, $plancher));
         $o['min'] = $n('min_avant') > 0 ? r3(max($o['min_ca'], $n('min_avant'))) : $o['min_ca'];
         $o['is_du'] = r3(max($o['impot_calc'], $o['min']));
@@ -224,15 +225,15 @@ class DeclarationAnnuelle
 
         // Contribution conjoncturelle (4 %, minimum 10 000 D) et contribution sociale de solidarité
         $b = max(0, $n('benef_net'));
-        $o['cc_du'] = ! empty($f['cc_soumis']) ? r3(max($b * 0.04, 10000)) : 0.0;
+        $o['cc_du'] = ! empty($f['cc_soumis']) ? r3(max($b * $p('cc_taux') / 100, $p('cc_min'))) : 0.0;
         $o['cc_net'] = r3($o['cc_du'] - $n('cc_exc'));
-        [$tx, $mn] = in_array((int) $taux, [40, 35], true) ? [4, 500] : ((int) $taux === 10 ? [3, 200] : [3, 400]);
+        [$tx, $mn] = in_array((int) $taux, [40, 35], true) ? [$p('css_taux_35'), $p('css_min_35')] : ((int) $taux === 10 ? [$p('css_taux_10'), $p('css_min_10')] : [$p('css_taux'), $p('css_min')]);
         $exo = $b <= 0 && ($o['ni_tot'] > 0 || ! empty($f['exo_min']));
-        $o['css_taux'] = $tx;
-        $o['css_du'] = $exo ? 400.0 : r3(max($b * $tx / 100, $mn));
+        $o['css_taux'] = floor($tx) == $tx ? (int) $tx : $tx;
+        $o['css_du'] = $exo ? $p('css_exo') : r3(max($b * $tx / 100, $mn));
         $o['css_net'] = r3($o['css_du'] - $n('css_exc'));
 
-        $o['fonds'] = r3($n('fonds_base') * 0.07);
+        $o['fonds'] = r3($n('fonds_base') * ParametresFiscaux::valeur('communs', 'fonds') / 100);
         $o['etab_taux'] = ! empty($f['etab_paradis']) ? 25 : 10;
         $o['etab'] = r3($n('etab_distr') * $o['etab_taux'] / 100);
 
@@ -483,7 +484,7 @@ class DeclarationAnnuelle
     public static function bareme(float $revenu): float
     {
         $impot = 0.0; $bas = 0.0;
-        foreach (self::BAREME as [$haut, $taux]) {
+        foreach (ParametresFiscaux::bareme() as [$haut, $taux]) {
             if ($revenu <= $bas) break;
             $impot += (min($revenu, $haut) - $bas) * $taux / 100;
             $bas = $haut;
@@ -495,6 +496,7 @@ class DeclarationAnnuelle
     public static function calculIr(array $f): array
     {
         $n = fn ($k) => self::n($f, $k);
+        $p = fn ($k) => ParametresFiscaux::valeur('ir', $k);
         $o = self::categoriesIr($f);
         $o['rng'] = r3($o['bic'] + $o['bnc'] + $o['agr'] + $o['fon'] + $o['sal'] + $o['rcm'] + $o['aut']);   // revenu global net
         $o['pertes'] = self::somme($f, 'pertes', 'montant');
@@ -509,16 +511,16 @@ class DeclarationAnnuelle
         $ob = min($n('ded_oblig') + $n('ded_bons'), 10000);
         $verts = min($n('ded_verts'), 10000);
         $enf = 0.0;
-        foreach (array_slice((array) ($f['enfants'] ?? []), 0, 4) as $e) $enf += match ((string) ($e['etat'] ?? '')) { '1' => 100, '2' => 1000, '3' => 2000, default => 0 };
-        if (! $enf) foreach (['enf1', 'enf2', 'enf3', 'enf4'] as $k) $enf += match ((string) ($f[$k] ?? '')) { '1' => 100, '2' => 1000, default => 0 };
-        $enf += 2000 * (int) ($f['enf_handicap'] ?? 0) * (empty($f['enfants']) ? 1 : 0);
+        foreach (array_slice((array) ($f['enfants'] ?? []), 0, 4) as $e) $enf += match ((string) ($e['etat'] ?? '')) { '1' => $p('enf1'), '2' => $p('enf2'), '3' => $p('enf3'), default => 0 };
+        if (! $enf) foreach (['enf1', 'enf2', 'enf3', 'enf4'] as $k) $enf += match ((string) ($f[$k] ?? '')) { '1' => $p('enf1'), '2' => $p('enf2'), default => 0 };
+        $enf += $p('enf3') * (int) ($f['enf_handicap'] ?? 0) * (empty($f['enfants']) ? 1 : 0);
         $o['ded_enf'] = r3($enf);
-        $o['ded_chef'] = ! empty($f['chef']) ? 300.0 : 0.0;
+        $o['ded_chef'] = ! empty($f['chef']) ? $p('chef') : 0.0;
         $assur = min($n('ded_assur'), 10000);
         // Autres déductions sans plafond propre (modèle officiel) : dons au fonds national de l'emploi, habitation sociale, primes occasionnelles
         $autres = $n('ded_fne') + $n('ded_hab_sociale') + $n('ded_primes');
         $avant = max(0, $o['rng_net'] - $o['ded_act'] - $o['reinv'] - $ep - $ob - $verts - $assur - $autres - $n('ded_rentes') - $o['ded_chef'] - $enf - $n('ded_univ') - $n('ded_coti') - $n('ded_logement'));
-        $o['ded_parents'] = r3(min($avant * 0.05, 450) * min(2, (int) ($f['parents'] ?? 0)));
+        $o['ded_parents'] = r3(min($avant * $p('parents_taux') / 100, $p('parents_max')) * min(2, (int) ($f['parents'] ?? 0)));
         $o['ded_communes'] = r3($ep + $ob + $verts + $assur + $autres + $n('ded_rentes') + $o['ded_chef'] + $enf + $o['ded_parents'] + $n('ded_univ') + $n('ded_coti') + $n('ded_logement'));
 
         // Revenu net imposable (fraction de dinar comptée pour un dinar entier) et impôt
@@ -529,8 +531,8 @@ class DeclarationAnnuelle
         // Minimum d'impôt des BIC et BNC : 0,2 % (au moins 300 D) ou 0,1 % (au moins 200 D) du chiffre d'affaires TTC
         $min02 = $n('min_loc_02') + $n('min_exp_02'); $min01 = $n('min_loc_01') + $n('min_exp_01');
         $activite = $min02 + $min01 > 0 || $n('bic_ca_ttc') + $n('bnc_ca_ttc') + $n('bnc_rec_ttc') > 0;
-        $min = $min02 * 0.002 + $min01 * 0.001;
-        $o['min_ca'] = ! $activite || ! empty($f['exo_min']) ? 0.0 : r3(max($min, $min02 > 0 ? 300 : 200));
+        $min = $min02 * $p('min_taux') / 100 + $min01 * $p('min_taux_reduit') / 100;
+        $o['min_ca'] = ! $activite || ! empty($f['exo_min']) ? 0.0 : r3(max($min, $min02 > 0 ? $p('min_plancher') : $p('min_plancher_reduit')));
         $o['min'] = r3(max($o['min_ca'], $n('min_qp'), $n('min_30')));
         $o['impot'] = r3(max($o['impot_bareme'], $o['min']));
 
@@ -545,9 +547,9 @@ class DeclarationAnnuelle
         // Base : le bénéfice net imposable retenu pour l'IRPP (arrondi au dinar supérieur) × taux du paramétrage (0,5 % par défaut)
         $o['css_taux'] = (float) \App\Models\Setting::fiscal()['css'];
         $o['css_base'] = $o['rni_arrondi'];
-        $o['css_du'] = $salarieSeul && $o['rni'] <= 5000 ? 0.0 : r3($o['css_base'] * $o['css_taux'] / 100);
+        $o['css_du'] = $salarieSeul && $o['rni'] <= $p('css_seuil') ? 0.0 : r3($o['css_base'] * $o['css_taux'] / 100);
         $o['css_net'] = r3($o['css_du'] - $n('css_rs'));
-        $o['fonds'] = r3($n('fonds_base') * 0.07);
+        $o['fonds'] = r3($n('fonds_base') * ParametresFiscaux::valeur('communs', 'fonds') / 100);
         $o['exo_tot'] = r3(array_sum(array_map($n, ['exo_div', 'exo_cea', 'exo_fin_service', 'exo_devises', 'exo_etudes', 'exo_aut'])));
         $o['ni_tot'] = r3($n('ni_etr') + $n('ni_aut'));
 

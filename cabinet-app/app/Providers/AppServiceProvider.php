@@ -16,6 +16,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Carbon::setLocale('fr');
+        \App\Services\ParametresFiscaux::oublier();      // paramètres fiscaux relus pour chaque application (tests, workers)
         setlocale(LC_TIME, 'fr_FR.UTF-8', 'fr_FR', 'fra');
         // Coordonnées du cabinet courant pour toutes les vues, lues une fois par cabinet
         // (un processus qui sert plusieurs requêtes ne doit pas réutiliser le cabinet d'un autre utilisateur).

@@ -196,11 +196,12 @@ class DeclarationMensuelle
         ],
     ];
 
-    /** Toutes les rubriques : code => [libellé, taux, mode, sens, section]. */
+    /** Toutes les rubriques : code => [libellé, taux, mode, sens, section] ; taux par défaut modifiés dans Déclarations → Paramètres. */
     public static function rubriques(): array
     {
+        $T = ParametresFiscaux::tauxMensuels();
         $R = [];
-        foreach (self::LIGNES as $s => $L) foreach ($L as $k => $def) $R[$k] = [$def[0], $def[1], $def[2], $def[3] ?? 'I', $s];
+        foreach (self::LIGNES as $s => $L) foreach ($L as $k => $def) $R[$k] = [$def[0], $T[$k] ?? $def[1], $def[2], $def[3] ?? 'I', $s];
         return $R;
     }
 

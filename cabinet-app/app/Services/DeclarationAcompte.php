@@ -68,12 +68,12 @@ class DeclarationAcompte
         // un montant saisi l'emporte.
         $b = max(0, $o['base_th']);
         $o['impot_calc'] = match ($f['regime'] ?? null) {
-            'is' => r3(max($b * (float) ($f['taux'] ?? 15) / 100, $n('min'))),
+            'is' => r3(max($b * (float) ($f['taux'] ?? ParametresFiscaux::valeur('is', 'taux')) / 100, $n('min'))),
             'ir' => r3(max(DeclarationAnnuelle::bareme(DeclarationAnnuelle::arrondiImposable($b)), $n('min'))),
             default => 0.0,
         };
         $o['impot_th'] = isset($f['impot_th']) && $f['impot_th'] !== '' ? r3($n('impot_th')) : $o['impot_calc'];
-        $o['I'] = r3($o['impot_th'] * 0.30);
+        $o['I'] = r3($o['impot_th'] * ParametresFiscaux::valeur('communs', 'acompte') / 100);
         $o['II'] = r3(array_sum(array_map($n, self::DEDUCTIONS)));
         $o['III'] = r3($o['I'] - $o['II']);
         $o['penalites'] = r3($n('penalites'));
