@@ -60,4 +60,86 @@ class GrandLivre
         }
         return ['sections' => $sections, 'T' => array_map('r3', $T)];
     }
+
+    // ---------- Grand livre général ----------
+
+    /**
+     * Filtre du grand livre général : plage « du compte … au compte … » (vide : tous les comptes ; une borne comprend ses
+     * sous-comptes, 401 → 401001), ou « compte » exact (double-clic de la balance, lettrage) ou racine ; lignes lettrées ou non.
+     * @return array{du: string, au: string, exact: bool, lettrage: string, plage: string}
+     */
+    public static function filtre(\Illuminate\Http\Request $r): array
+    {
+        $net = fn ($v) => preg_replace('/\s+/', '', (string) $v);
+        $cpt = $net($r->input('compte'));
+        $exact = $cpt !== '' && $r->boolean('exact');
+        [$du, $au] = $cpt !== '' ? [$cpt, $cpt] : [$net($r->input('du')), $net($r->input('au'))];
+        if ($du !== '' && $au !== '' && strcmp($du, $au) > 0 && ! str_starts_with($du, $au)) [$du, $au] = [$au, $du];
+        $lettrage = in_array($r->input('lettrage'), ['non', 'oui'], true) ? $r->input('lettrage') : 'tous';
+        $plage = $du === '' && $au === '' ? 'Tous les comptes' : ($exact ? 'Compte '.$du.' seul' : ($du === $au ? 'Comptes commençant par '.$du
+            : 'Du compte '.($du !== '' ? $du : 'premier').' au compte '.($au !== '' ? $au : 'dernier')));
+        if ($lettrage !== 'tous') $plage .= $lettrage === 'non' ? ' · lignes non lettrées' : ' · lignes lettrées';
+        return compact('du', 'au', 'exact', 'lettrage', 'plage');
+    }
+
+    /** Paramètres d'adresse du filtre (liens d'impression et d'export). */
+    public static function parametres(array $f, int $annee): array
+    {
+        return array_filter(['annee' => $annee, 'du' => $f['exact'] ? null : $f['du'], 'au' => $f['exact'] ? null : $f['au'],
+            'compte' => $f['exact'] ? $f['du'] : null, 'exact' => $f['exact'] ? 1 : null, 'lettrage' => $f['lettrage'] !== 'tous' ? $f['lettrage'] : null],
+            fn ($v) => $v !== null && $v !== '');
+    }
+
+    /**
+     * Lignes du grand livre général, dans l'ordre du plan (401 < 4011 < 532) puis des dates : à-nouveaux de chaque compte
+     * (solde d'ouverture au 01/01 : reprise de la balance N-1, écritures antérieures ; vue « toutes les lignes ») puis mouvements.
+     */
+    public static function general(int $client, int $annee, array $f): \Illuminate\Support\Collection
+    {
+        ['du' => $du, 'au' => $au, 'exact' => $exact, 'lettrage' => $lettrage] = $f;
+        $dansPlage = fn (string $c) => $exact ? $c === $du
+            : ($du === '' || strcmp($c, $du) >= 0 || str_starts_with($c, $du)) && ($au === '' || strcmp($c, $au) <= 0 || str_starts_with($c, $au));
+        $col = 'ecriture_lignes.compte';
+        $mvt = \Illuminate\Support\Facades\DB::table('ecriture_lignes')->join('ecritures', 'ecritures.id', '=', 'ecriture_lignes.ecriture_id')
+            ->whereNull('ecritures.deleted_at')->where('ecritures.client_id', $client)->whereYear('ecritures.date', $annee)
+            ->when($exact, fn ($q) => $q->where($col, $du))
+            ->when(! $exact && $du !== '', fn ($q) => $q->where(fn ($w) => $w->where($col, '>=', $du)->orWhere($col, 'like', $du.'%')))
+            ->when(! $exact && $au !== '', fn ($q) => $q->where(fn ($w) => $w->where($col, '<=', $au)->orWhere($col, 'like', $au.'%')))
+            ->when($lettrage === 'non', fn ($q) => $q->whereNull('ecriture_lignes.lettre'))
+            ->when($lettrage === 'oui', fn ($q) => $q->whereNotNull('ecriture_lignes.lettre'))
+            ->orderBy('ecritures.date')->orderBy('ecritures.id')
+            ->select('ecriture_lignes.id', 'ecritures.id as ecriture_id', 'ecritures.date', 'ecritures.journal', 'ecritures.libelle',
+                'ecriture_lignes.compte', 'debit', 'credit', 'ecriture_lignes.lettre', 'ecriture_lignes.libelle as libelle_ligne')->get();
+        $an = $lettrage !== 'tous' ? collect() : collect(Compta::balance($client, $annee))
+            ->filter(fn ($b) => $dansPlage((string) $b['compte']) && ($b['rd'] > 0 || $b['rc'] > 0))
+            ->map(fn ($b) => (object) ['id' => null, 'ecriture_id' => null, 'date' => $annee.'-01-01', 'journal' => 'AN', 'an' => true,
+                'libelle' => 'À-nouveaux — solde d’ouverture au 01/01/'.$annee, 'compte' => (string) $b['compte'], 'debit' => $b['rd'], 'credit' => $b['rc'],
+                'lettre' => null, 'libelle_ligne' => null]);
+        return $an->values()->concat($mvt)->sortBy(fn ($m) => (string) $m->compte."\0".(($m->an ?? false) ? 0 : 1), SORT_STRING)->values();
+    }
+
+    /**
+     * Grand livre général par compte, pour l'impression et les exports : chaque compte avec ses lignes (solde progressif),
+     * son total et son solde ; total général.
+     * @return array{comptes: array, T: array{debit: float, credit: float, solde: float}}
+     */
+    public static function generalParCompte(int $client, int $annee, array $f): array
+    {
+        $comptes = []; $T = ['debit' => 0.0, 'credit' => 0.0];
+        foreach (self::general($client, $annee, $f)->groupBy(fn ($m) => (string) $m->compte) as $c => $lignes) {
+            $s = 0.0; $L = [];
+            foreach ($lignes as $m) {
+                $s += $m->debit - $m->credit;
+                $libelle = (string) $m->libelle;
+                if (! empty($m->libelle_ligne) && $m->libelle_ligne !== $m->libelle) $libelle .= ' — '.$m->libelle_ligne;
+                $L[] = ['date' => substr((string) $m->date, 0, 10), 'journal' => $m->journal, 'libelle' => $libelle, 'lettre' => $m->lettre,
+                    'debit' => (float) $m->debit, 'credit' => (float) $m->credit, 'solde' => r3($s), 'an' => (bool) ($m->an ?? false)];
+            }
+            $d = r3($lignes->sum('debit')); $cr = r3($lignes->sum('credit'));
+            $comptes[] = ['compte' => (string) $c, 'libelle' => Compta::libelle((string) $c), 'lignes' => $L, 'debit' => $d, 'credit' => $cr, 'solde' => r3($d - $cr)];
+            $T['debit'] += $d; $T['credit'] += $cr;
+        }
+        $T = array_map('r3', $T);
+        return ['comptes' => $comptes, 'T' => $T + ['solde' => r3($T['debit'] - $T['credit'])]];
+    }
 }

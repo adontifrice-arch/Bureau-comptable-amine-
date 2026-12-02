@@ -46,6 +46,9 @@ class SaisieController extends Controller
             ->map(fn ($x) => ['mot_cle' => trim($x['mot_cle']), 'compte' => trim($x['compte'])])->values()->all();
         $d['comptes'] = ['longueur' => (int) ($d['comptes']['longueur'] ?? 0)];
         unset($d['convertir']);
+        // Tous les comptes du paramétrage doivent exister dans le plan comptable
+        Compta::exigerNumeros(array_merge([$d['achat']['compte_tiers'], $d['vente']['compte_tiers'], $d['vente']['compte_timbre'], $d['banque']['compte'], $d['banque']['attente']],
+            array_column($d['achat']['comptes'], 'compte'), array_column($d['vente']['comptes'], 'compte'), array_column($d['banque']['regles'], 'compte')));
         Saisie::enregistrer($client->id, $d);
         $this->log('Paramétrage de la saisie comptable', $client->id);
         $msg = 'Paramétrage enregistré pour '.$client->nom.'.';
@@ -71,6 +74,7 @@ class SaisieController extends Controller
         $taux = (float) ($d['tva_taux'] ?? ($lignes[0]['tva_taux'] ?? null) ?? 19);
         $lignes = collect($lignes)->filter(fn ($x) => trim((string) ($x['compte'] ?? '')) !== '')
             ->map(fn ($x) => ['compte' => trim($x['compte']), 'tva_taux' => (float) ($x['tva_taux'] ?? $taux)])->unique('compte')->values()->all();
+        Compta::exigerNumeros(array_column($lignes, 'compte'));
         $d['comptes'] = $lignes;
         $d['compte'] = $lignes[0]['compte'] ?? null;
         $d['tva_taux'] = $lignes[0]['tva_taux'] ?? $taux;

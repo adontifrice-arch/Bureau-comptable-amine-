@@ -14,7 +14,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias(['chef' => \App\Http\Middleware\EnsureChef::class, 'actif' => \App\Http\Middleware\EnsureActive::class,
             'espace-client' => \App\Http\Middleware\EspaceClient::class,
             'valideur' => \App\Http\Middleware\EnsureValideur::class,
-            'droits' => \App\Http\Middleware\VerifierDroits::class, 'tracer' => \App\Http\Middleware\TracerOperations::class]);
+            'droits' => \App\Http\Middleware\VerifierDroits::class, 'exercice' => \App\Http\Middleware\ControlerExercice::class, 'tracer' => \App\Http\Middleware\TracerOperations::class]);
         $middleware->redirectGuestsTo('/connexion');
     })
     ->withExceptions(function (Exceptions $exceptions): void {

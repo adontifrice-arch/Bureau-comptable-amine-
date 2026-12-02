@@ -63,15 +63,24 @@
     </div>
 
 @else
+    @php $pgl = \App\Services\GrandLivre::parametres(['du' => $du, 'au' => $au, 'exact' => $exact, 'lettrage' => $filtreLettrage], $annee); @endphp
     <form class="card mb-4 flex flex-wrap items-end gap-3 p-4"><input type="hidden" name="tab" value="gl"><input type="hidden" name="annee" value="{{ $annee }}">
-        <div class="w-72"><label class="label">Compte (ou racine, ex. 6)</label><input name="compte" value="{{ $compte }}" class="input" list="cpts2"><datalist id="cpts2" data-plan>@foreach($plan as $n => $l)<option value="{{ $n }}">{{ $l }}</option>@endforeach</datalist></div>
-        @if($exact)<input type="hidden" name="exact" value="1">@endif
+        <div class="w-56"><label class="label" for="gl-du">Du compte</label><input id="gl-du" name="du" value="{{ $du }}" class="input font-mono" list="cpts2" placeholder="premier" autocomplete="off"></div>
+        <div class="w-56"><label class="label" for="gl-au">Au compte</label><input id="gl-au" name="au" value="{{ $au }}" class="input font-mono" list="cpts2" placeholder="dernier" autocomplete="off"></div>
+        <datalist id="cpts2" data-plan>@foreach($plan as $n => $l)<option value="{{ $n }}">{{ $l }}</option>@endforeach</datalist>
         <div><label class="label" for="gl-lt">Lignes</label><select id="gl-lt" name="lettrage" class="input"><option value="tous">Toutes</option><option value="non" @selected($filtreLettrage === 'non')>Non lettrées</option><option value="oui" @selected($filtreLettrage === 'oui')>Lettrées</option></select></div>
         <button class="btn-primary">Afficher</button>
-        @if($compte)<p class="text-xs text-slate-500">{{ $exact ? 'Compte '.$compte.' seul' : 'Comptes commençant par '.$compte }} · double-cliquez sur une ligne pour ouvrir l’écriture (consulter, modifier, supprimer).@if($exact) <a href="{{ $u('gl', ['compte' => $compte]) }}" class="underline">Voir aussi ses sous-comptes</a>@else <a href="{{ $u('gl', ['compte' => $compte, 'exact' => 1]) }}" class="underline">Compte {{ $compte }} seul, pour le lettrer</a>@endif</p>@endif
+        @if($du !== '' || $au !== '')<a href="{{ $u('gl', $filtreLettrage !== 'tous' ? ['lettrage' => $filtreLettrage] : []) }}" class="btn-secondary">Tous les comptes</a>@endif
+        <div class="ml-auto flex flex-wrap gap-2">
+            <a href="{{ route('compta.grand-livre-general', ['format' => 'imprimer'] + $pgl) }}" target="_blank" class="btn-secondary" title="Grand livre affiché, à imprimer"><x-icon name="printer" class="h-4 w-4"/> Imprimer</a>
+            <a href="{{ route('compta.grand-livre-general', ['format' => 'pdf'] + $pgl) }}" class="btn-secondary"><x-icon name="download" class="h-4 w-4"/> PDF</a>
+            <a href="{{ route('compta.grand-livre-general', ['format' => 'xlsx'] + $pgl) }}" class="btn-secondary"><x-icon name="download" class="h-4 w-4"/> Excel</a>
+            <a href="{{ route('compta.grand-livre-general', ['format' => 'docx'] + $pgl) }}" class="btn-secondary"><x-icon name="download" class="h-4 w-4"/> Word</a>
+        </div>
+        <p class="w-full text-xs text-slate-500"><b>{{ $plage }}</b> · une borne comprend ses sous-comptes (401 → 401001) ; les deux bornes vides affichent tout le grand livre. Double-cliquez sur une ligne pour ouvrir l’écriture.
+            @if($exact) <a href="{{ $u('gl', ['du' => $du, 'au' => $du]) }}" class="underline">Voir aussi ses sous-comptes</a>@elseif($du !== '' && $du === $au) <a href="{{ $u('gl', ['compte' => $du, 'exact' => 1]) }}" class="underline">Compte {{ $du }} seul, pour le lettrer</a>@endif</p>
     </form>
-    @if($compte)
-        @php $s = 0; $lettrable = $exact && $peutModifier; @endphp
+    @php $lettrable = $exact && $peutModifier; $nbCol = $lettrable ? 6 : 5; @endphp
         <form method="POST" action="{{ route('compta.lettrage') }}" x-data="{ sel: {}, get d() { return Object.values(this.sel).reduce((t, x) => t + x[0], 0) }, get c() { return Object.values(this.sel).reduce((t, x) => t + x[1], 0) }, get n() { return Object.keys(this.sel).length },
                 basculer(id, d, c, on) { if (on) this.sel[id] = [d, c]; else delete this.sel[id] } }">@csrf
             @if($lettrable)
@@ -82,7 +91,9 @@
                 </div>
             @endif
             <div class="card overflow-x-auto"><table class="tbl"><thead><tr>@if($lettrable)<th class="w-8"></th>@endif<th>Date</th><th>Jnl</th><th>Compte</th><th>Libellé</th><th>Lettre</th><th class="text-right">Débit</th><th class="text-right">Crédit</th><th class="text-right">Solde</th></tr></thead><tbody>
-                @forelse($mouvements as $m) @php $s += $m->debit - $m->credit; @endphp
+                @forelse($mouvements->groupBy('compte') as $cpteGl => $lignesGl) @php $s = 0; @endphp
+                    <tr class="bg-slate-50 dark:bg-slate-800/50"><td colspan="{{ $nbCol + 3 }}" class="!py-1.5 font-semibold"><a href="{{ $u('gl', ['compte' => $cpteGl, 'exact' => 1]) }}" class="font-mono hover:underline" title="Ce compte seul (lettrage)">{{ $cpteGl }}</a> <span class="font-normal text-slate-500">{{ \App\Services\Compta::libelle((string) $cpteGl) }}</span></td></tr>
+                    @foreach($lignesGl as $m) @php $s += $m->debit - $m->credit; @endphp
                     @if($m->an ?? false)
                     <tr class="bg-amber-50/70 italic dark:bg-amber-900/10" title="Solde d’ouverture : reprise de la balance {{ $annee - 1 }} et écritures des exercices antérieurs">
                         @if($lettrable)<td></td>@endif
@@ -97,9 +108,11 @@
                         <td>@if($m->lettre)<span class="font-mono {{ $invalides->contains(fn ($g) => $g['compte'] === (string) $m->compte && $g['lettre'] === $m->lettre) ? 'badge-red' : 'badge-green' }}">{{ $m->lettre }}</span>
                             @if($exact && $peutModifier)<button type="submit" form="delettrer-{{ $m->lettre }}" class="ml-1 text-xs text-slate-400 hover:text-rose-600" title="Délettrer « {{ $m->lettre }} »">✕</button>@endif @endif</td>
                         <td class="num">{{ n3($m->debit) }}</td><td class="num">{{ n3($m->credit) }}</td><td class="num">{{ tnd($s, false) }}</td></tr>
-                @empty <tr><td colspan="9"><x-empty title="Aucun mouvement"/></td></tr> @endforelse
+                    @endforeach
+                    <tr class="border-b-2 border-slate-200 font-medium dark:border-slate-700"><td colspan="{{ $nbCol }}" class="text-right text-xs text-slate-500">Total {{ $cpteGl }}</td><td class="num">{{ tnd($lignesGl->sum('debit'), false) }}</td><td class="num">{{ tnd($lignesGl->sum('credit'), false) }}</td><td class="num">{{ tnd($s, false) }}</td></tr>
+                @empty <tr><td colspan="{{ $nbCol + 3 }}"><x-empty title="Aucun mouvement">{{ $plage }} : aucune écriture sur {{ $annee }}.</x-empty></td></tr> @endforelse
             </tbody>
-            @if($mouvements->count())<tfoot><tr><td colspan="{{ $lettrable ? 6 : 5 }}">Totaux</td><td class="num">{{ tnd($mouvements->sum('debit'), false) }}</td><td class="num">{{ tnd($mouvements->sum('credit'), false) }}</td><td class="num">{{ tnd($s, false) }}</td></tr></tfoot>@endif
+            @if($mouvements->count())@php $soldeGl = r3($mouvements->sum('debit') - $mouvements->sum('credit')); @endphp<tfoot><tr><td colspan="{{ $nbCol }}">Total général · {{ $mouvements->pluck('compte')->unique()->count() }} compte(s)</td><td class="num">{{ tnd($mouvements->sum('debit'), false) }}</td><td class="num">{{ tnd($mouvements->sum('credit'), false) }}</td><td class="num">{{ tnd($soldeGl, false) }}</td></tr></tfoot>@endif
             </table></div>
             @if($lettrable)<p class="mt-2 text-xs text-slate-500">Lettrage : cochez des lignes non lettrées dont les débits égalent les crédits (une facture et son règlement), puis « Lettrer la sélection ». ✕ retire une lettre.</p>@endif
         </form>
@@ -109,14 +122,13 @@
                 <form id="delettrer-{{ $l }}" method="POST" action="{{ route('compta.lettrage.retirer') }}" onsubmit="return confirm('Délettrer « {{ $l }} » sur le compte {{ $compte }} ?')">@csrf<input type="hidden" name="compte" value="{{ $compte }}"><input type="hidden" name="lettre" value="{{ $l }}"></form>
             @endforeach
         @endif
-    @endif
 @endif
 
 @if($peutModifier)
     <x-modal name="transfert" title="Transfert de compte à compte">
         <form method="POST" action="{{ route('compta.transfert') }}" class="space-y-4" onsubmit="return confirm('Transférer les lignes du compte ' + this.source.value + ' vers le compte ' + this.destination.value + ' ?')">@csrf
             <div class="grid gap-4 md:grid-cols-2">
-                <div><label class="label" for="tr-s">Du compte</label><input id="tr-s" name="source" value="{{ old('source', $vueGl === 'general' && ($exact ?? false) ? $compte : '') }}" class="input font-mono" list="cpts-tr" data-compte autocomplete="off" required><p data-compte-libelle class="mt-1 truncate text-xs text-slate-400"></p></div>
+                <div><label class="label" for="tr-s">Du compte</label><input id="tr-s" name="source" value="{{ old('source', $vueGl === 'general' && ($exact ?? false) ? $du : '') }}" class="input font-mono" list="cpts-tr" data-compte autocomplete="off" required><p data-compte-libelle class="mt-1 truncate text-xs text-slate-400"></p></div>
                 <div><label class="label" for="tr-d">Vers le compte</label><input id="tr-d" name="destination" value="{{ old('destination') }}" class="input font-mono" list="cpts-tr" data-compte autocomplete="off" required><p data-compte-libelle class="mt-1 truncate text-xs text-slate-400"></p></div>
                 <div><label class="label" for="tr-du">Du</label><input id="tr-du" type="date" name="du" value="{{ old('du', $annee.'-01-01') }}" class="input" required></div>
                 <div><label class="label" for="tr-au">Au</label><input id="tr-au" type="date" name="au" value="{{ old('au', $annee.'-12-31') }}" class="input" required></div>

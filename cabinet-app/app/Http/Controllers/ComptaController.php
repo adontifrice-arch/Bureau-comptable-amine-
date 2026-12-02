@@ -26,7 +26,9 @@ class ComptaController extends Controller
         $client = $this->dossier($r);
         if (! $client) return view('compta.vide');
         $tab = $r->input('tab', 'ach');
-        $annee = (int) $r->input('annee', now()->year);
+        // Exercice en cours : l'année choisie ici (mémorisée pour le dossier) ; seules ses écritures sont saisies (Support\Exercice)
+        $annee = (int) ($r->input('annee') ?: \App\Support\Exercice::courant($client->id));
+        \App\Support\Exercice::choisir($client->id, $annee);
         $data = ['client' => $client, 'tab' => $tab, 'annee' => $annee, 'clients' => Client::orderBy('nom')->get(['id', 'nom']), 'plan' => Compta::plan(),
             'saisie' => Saisie::parametres($client->id), 'aTraiter' => ReleveLigne::where('client_id', $client->id)->where('statut', 'att')->count()];
         if (in_array($tab, ['ach', 'vte', 'param'], true)) $data['modeles'] = ModeleSaisie::where('client_id', $client->id)->orderBy('type')->orderBy('nom')->get();
@@ -90,25 +92,10 @@ class ComptaController extends Controller
             } elseif ($data['vueGl'] === 'auxiliaire') {
                 $data['GLA'] = \App\Services\GrandLivre::auxiliaire($client->id, $annee, $data['section'], $cpt);
             } elseif ($data['vueGl'] === 'general') {
-                // Compte exact (double-clic sur une ligne de la balance) ou racine (« 6 », « 401 »…) ; lignes lettrées ou non
-                $data['exact'] = $r->boolean('exact');
-                $data['filtreLettrage'] = in_array($r->input('lettrage'), ['non', 'oui'], true) ? $r->input('lettrage') : 'tous';
-                $data['mouvements'] = $cpt ? DB::table('ecriture_lignes')->join('ecritures', 'ecritures.id', '=', 'ecriture_lignes.ecriture_id')
-                    ->whereNull('ecritures.deleted_at')->where('ecritures.client_id', $client->id)->whereYear('ecritures.date', $annee)
-                    ->when($data['exact'], fn ($q) => $q->where('ecriture_lignes.compte', $cpt), fn ($q) => $q->where('ecriture_lignes.compte', 'like', $cpt.'%'))
-                    ->when($data['filtreLettrage'] === 'non', fn ($q) => $q->whereNull('ecriture_lignes.lettre'))
-                    ->when($data['filtreLettrage'] === 'oui', fn ($q) => $q->whereNotNull('ecriture_lignes.lettre'))
-                    ->orderBy('ecritures.date')->orderBy('ecritures.id')
-                    ->select('ecriture_lignes.id', 'ecritures.id as ecriture_id', 'ecritures.date', 'ecritures.journal', 'ecritures.libelle', 'ecriture_lignes.compte', 'debit', 'credit', 'ecriture_lignes.lettre')->get() : collect();
-                // À-nouveaux : solde d'ouverture au 01/01 de chaque compte affiché (reprise de la balance N-1, écritures des exercices
-                // antérieurs ; résultat antérieur au 121, comme la balance), en tête du grand livre (vue « Toutes les lignes »).
-                if ($cpt && $data['filtreLettrage'] === 'tous') {
-                    $an = collect(Compta::balance($client->id, $annee))
-                        ->filter(fn ($b) => ($data['exact'] ? $b['compte'] === (string) $cpt : str_starts_with($b['compte'], (string) $cpt)) && ($b['rd'] > 0 || $b['rc'] > 0))
-                        ->map(fn ($b) => (object) ['id' => null, 'ecriture_id' => null, 'date' => $annee.'-01-01', 'journal' => 'AN', 'an' => true,
-                            'libelle' => 'À-nouveaux — solde d’ouverture au 01/01/'.$annee, 'compte' => $b['compte'], 'debit' => $b['rd'], 'credit' => $b['rc'], 'lettre' => null]);
-                    $data['mouvements'] = $an->values()->concat($data['mouvements']);
-                }
+                // Plage « du compte … au compte … » (vide : tous les comptes), compte exact ou racine, lignes lettrées ou non
+                $f = \App\Services\GrandLivre::filtre($r);
+                $data += ['exact' => $f['exact'], 'du' => $f['du'], 'au' => $f['au'], 'filtreLettrage' => $f['lettrage'], 'plage' => $f['plage']];
+                $data['mouvements'] = \App\Services\GrandLivre::general($client->id, $annee, $f);
             }
         } elseif ($tab === 'corb') {
             // Pièces supprimées : écritures restaurables
@@ -287,6 +274,7 @@ class ComptaController extends Controller
                 'codes' => 'array', 'codes.*' => 'required|regex:/^[A-Z0-9]{1,10}$/'],
                 ['comptes.*.regex' => 'Un compte associé ne comporte que des chiffres (10 au plus).', 'libelles.*.max' => 'Un libellé de journal compte 60 caractères au plus.',
                     'codes.*.required' => 'Le code d’un journal ne peut pas être vide.', 'codes.*.regex' => 'Le code d’un journal ne comporte que des lettres et des chiffres (10 au plus).']);
+            Compta::exigerNumeros(array_values((array) ($d['comptes'] ?? [])));   // comptes associés : dans le plan comptable
             $codesAjoutes = array_column($J, 'code');
             $renommes = [];
             foreach ((array) ($d['codes'] ?? []) as $ancien => $nouveau) {
@@ -326,6 +314,7 @@ class ComptaController extends Controller
         $r->merge(['code' => mb_strtoupper(trim((string) $r->input('code')))]);
         $d = $r->validate(['code' => ['required', 'regex:/^[A-Z0-9]{1,10}$/', \Illuminate\Validation\Rule::notIn(array_keys(Ecriture::journaux($client->id)))], 'libelle' => 'required|max:60', 'compte' => 'nullable|regex:/^\d{1,10}$/'],
             ['compte.regex' => 'Le compte associé ne comporte que des chiffres (10 au plus).', 'code.regex' => 'Le code du journal ne comporte que des lettres et des chiffres (10 au plus).', 'code.not_in' => 'Ce code de journal existe déjà.']);
+        Compta::exigerNumeros([$d['compte'] ?? '']);                              // compte associé : dans le plan comptable
         $J[] = ['code' => $d['code'], 'libelle' => trim($d['libelle'])];
         Ecriture::enregistrerJournaux($client->id, $J);
         if (! empty($d['compte'])) Ecriture::enregistrerComptesJournaux($client->id, [$d['code'] => $d['compte']] + $comptes);
@@ -424,6 +413,26 @@ class ComptaController extends Controller
         $out .= $row(['', '', '', $q('Total général'), '', $n($E['T']['debit']), $n($E['T']['credit'])]);
         $nom = \Illuminate\Support\Str::slug(\App\Services\Journaux::VUES[$D['vueJ']]).'-'.$annee.($D['moisJ'] ? '-'.sprintf('%02d', $D['moisJ']) : '').'-'.\Illuminate\Support\Str::slug($client->nom).'.csv';
         return response($out, 200, ['Content-Type' => 'text/csv; charset=UTF-8', 'Content-Disposition' => 'attachment; filename="'.$nom.'"']);
+    }
+
+    /** Grand livre général (tous les comptes ou une plage) : page imprimable, PDF, Excel, Word. */
+    public function grandLivreGeneral(Request $r, string $format)
+    {
+        $client = $this->dossier($r);
+        abort_unless($client, 404);
+        $annee = (int) ($r->input('annee') ?: \App\Support\Exercice::courant($client->id));
+        $f = \App\Services\GrandLivre::filtre($r);
+        $G = \App\Services\GrandLivre::generalParCompte($client->id, $annee, $f);
+        $params = \App\Services\GrandLivre::parametres($f, $annee);
+        if ($format === 'imprimer') {
+            return view('compta.grand-livre-general-doc', ['client' => $client, 'annee' => $annee, 'G' => $G, 'plage' => $f['plage'], 'params' => $params,
+                'retour' => route('compta.index', ['tab' => 'gl'] + $params)]);
+        }
+        $this->log('Export du grand livre '.$annee.' ('.$f['plage'].') en '.['pdf' => 'PDF', 'xlsx' => 'Excel', 'docx' => 'Word'][$format], $client->id);
+        $mime = ['pdf' => 'application/pdf', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'][$format];
+        $tmp = \App\Services\Exports\GrandLivreGeneral::fichier($client, $annee, $G, $f['plage'], $format);
+        return response()->download($tmp, \App\Services\Exports\GrandLivreGeneral::nom($client, $annee, $format), ['Content-Type' => $mime])->deleteFileAfterSend();
     }
 
     /** Grand livre auxiliaire : impression / PDF. */

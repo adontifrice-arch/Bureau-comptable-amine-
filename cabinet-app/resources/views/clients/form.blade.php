@@ -62,7 +62,47 @@
                 <x-field label="Adresse du siège" name="adresse" :value="$client->adresse" span="md:col-span-2"/>
                 <x-select label="Gouvernorat" name="gouvernorat" :value="$client->gouvernorat" placeholder="— Choisir —" :options="array_combine(\App\Models\Client::GOUVERNORATS, \App\Models\Client::GOUVERNORATS)"/>
                 <x-field label="Téléphone" name="telephone" :value="$client->telephone"/>
+                <div><label class="label" for="f-wa">WhatsApp</label>
+                    <div class="flex gap-2"><input id="f-wa" name="whatsapp" value="{{ old('whatsapp', $client->whatsapp) }}" class="input" placeholder="ex. 98 123 456" inputmode="tel" maxlength="30">
+                        <button type="button" class="btn-secondary btn-sm shrink-0" title="Reprendre le numéro de téléphone" @click="$el.previousElementSibling.value = document.querySelector('[name=telephone]').value">= Tél.</button></div>
+                    <p class="mt-1 text-xs text-slate-400">Pour échanger des documents avec le client ; +indicatif pour un numéro étranger.</p>
+                    @error('whatsapp')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror</div>
                 <x-field label="E-mail" name="email" type="email" :value="$client->email"/>
+
+                {{-- Informations complémentaires : points de vente, autres téléphones et e-mails, autres informations --}}
+                @php
+                    $infosVal = collect(\App\Models\Client::INFOS)->mapWithKeys(fn ($_, $k) => [$k => array_values((array) (old('infos') !== null ? (old('infos')[$k] ?? []) : $client->infos($k)))])->all();
+                    $nbInfos = collect($infosVal)->sum(fn ($l) => count($l));
+                @endphp
+                <div class="md:col-span-3" x-data="{ ouvert: {{ $nbInfos || $errors->has('infos.*') ? 'true' : 'false' }}, infos: @js($infosVal), defs: @js(collect(\App\Models\Client::INFOS)->map(fn ($d) => ['titre' => $d[0], 'champs' => $d[1]])) ,
+                        ajouter(k) { const l = {}; Object.keys(this.defs[k].champs).forEach(c => l[c] = ''); this.infos[k].push(l) } }">
+                    <button type="button" class="btn-secondary btn-sm" @click="ouvert = ! ouvert" :aria-expanded="ouvert">
+                        <x-icon name="plus" class="h-3.5 w-3.5"/> Informations complémentaires
+                        @if($nbInfos)<span class="badge-blue !py-0">{{ $nbInfos }}</span>@endif
+                    </button>
+                    <span class="ml-2 text-xs text-slate-400">points de vente et leurs adresses, 2ᵉ téléphone, autres e-mails…</span>
+                    @error('infos.*')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror
+                    <div x-show="ouvert" x-cloak class="mt-3 grid gap-4 rounded-xl border border-slate-200 p-4 lg:grid-cols-2 dark:border-slate-700">
+                        <template x-for="(d, k) in defs" :key="k">
+                            <div :class="k === 'points_vente' ? 'lg:col-span-2' : ''">
+                                <div class="mb-1.5 flex items-center justify-between">
+                                    <span class="text-sm font-semibold" x-text="d.titre + (k === 'points_vente' && infos[k].length ? ' (' + infos[k].length + ')' : '')"></span>
+                                    <button type="button" class="btn-ghost btn-sm" @click="ajouter(k)" x-text="'+ ' + (k === 'points_vente' ? 'Point de vente' : k === 'telephones' ? 'Téléphone' : k === 'emails' ? 'E-mail' : 'Information')"></button>
+                                </div>
+                                <template x-for="(l, i) in infos[k]" :key="k + i">
+                                    <div class="mb-2 flex items-center gap-2">
+                                        <template x-for="(lib, c) in d.champs" :key="c">
+                                            <input class="input" :class="c === 'adresse' || c === 'valeur' || c === 'email' || c === 'numero' ? 'flex-[2]' : 'flex-1'"
+                                                   :type="c === 'email' ? 'email' : 'text'" :name="`infos[${k}][${i}][${c}]`" x-model="l[c]" :placeholder="lib" :aria-label="lib">
+                                        </template>
+                                        <button type="button" class="btn-icon" @click="infos[k].splice(i, 1)" title="Retirer"><x-icon name="trash" class="h-4 w-4"/></button>
+                                    </div>
+                                </template>
+                                <p class="text-xs text-slate-400" x-show="! infos[k].length">Aucun.</p>
+                            </div>
+                        </template>
+                    </div>
+                </div>
             </div>
         </div>
 

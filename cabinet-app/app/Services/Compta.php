@@ -81,6 +81,12 @@ class Compta
         return array_values(array_unique(array_filter(array_map(fn ($c) => trim((string) $c), $comptes), fn ($c) => $c !== '' && ! static::existe($c))));
     }
 
+    /** Refuse un paramétrage (comptes proposés, comptes associés…) qui cite un compte absent du plan comptable. */
+    public static function exigerNumeros(array $comptes): void
+    {
+        if ($m = static::comptesInexistants($comptes)) throw new \App\Exceptions\CompteInexistant($m);
+    }
+
     /** Refuse la pièce si un de ses comptes n'existe pas dans le plan comptable. */
     public static function exigerComptes(array $lignes): void
     {
@@ -184,8 +190,9 @@ class Compta
     {
         // Numéros de compte à la longueur choisie dans le paramétrage du dossier (401 → 401000…)
         $longueur = Saisie::longueur($client);
-        // Aucune pièce avec un compte absent du plan comptable
+        // Aucune pièce avec un compte absent du plan comptable, ni hors de l'exercice en cours (saisie de la comptabilité)
         static::exigerComptes($lignes);
+        \App\Support\Exercice::exiger($client, $date);
         return DB::transaction(function () use ($client, $date, $journal, $libelle, $lignes, $source, $user, $longueur, $entete) {
             $e = Ecriture::create(compact('date', 'journal', 'libelle', 'source') + ['client_id' => $client, 'valide_par' => $user] + array_intersect_key($entete, array_flip(['reference'])));
             foreach ($lignes as $l) {

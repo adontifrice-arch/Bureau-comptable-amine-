@@ -106,7 +106,53 @@ class Client extends Model
         return (int) collect($this->enfants_charge ?? [])->take(self::ENFANTS_DEDUCTIBLES)->sum(fn ($e) => self::TYPES_ENFANT[$e['type'] ?? ''][1] ?? 0);
     }
 
-    protected $casts = ['enfants_charge'=>'array','chef_famille'=>'boolean','cadres_legaux'=>'array','categories_revenus'=>'array','paie_config'=>'array','gerant_cin_date'=>'date','gerant_passeport_date'=>'date','gerant_passeport_validite'=>'date','gerant_naissance_date'=>'date','gerant_nomination_date'=>'date','gerant_associe'=>'boolean','activites_secondaires'=>'array'];
+    protected $casts = ['enfants_charge'=>'array','chef_famille'=>'boolean','cadres_legaux'=>'array','categories_revenus'=>'array','paie_config'=>'array','gerant_cin_date'=>'date','gerant_passeport_date'=>'date','gerant_passeport_validite'=>'date','gerant_naissance_date'=>'date','gerant_nomination_date'=>'date','gerant_associe'=>'boolean','activites_secondaires'=>'array','infos_complementaires'=>'array'];
+
+    /**
+     * Informations complémentaires de l'identification : listes de lignes saisies au bouton « Informations complémentaires ».
+     * Clé => [titre, champs [clé => libellé]].
+     */
+    public const INFOS = [
+        'points_vente' => ['Points de vente', ['nom' => 'Nom / enseigne', 'adresse' => 'Adresse']],
+        'telephones' => ['Autres téléphones', ['libelle' => 'Libellé', 'numero' => 'Numéro']],
+        'emails' => ['Autres e-mails', ['libelle' => 'Libellé', 'email' => 'E-mail']],
+        'autres' => ['Autres informations', ['libelle' => 'Information', 'valeur' => 'Valeur']],
+    ];
+
+    /** Lignes d'une liste d'informations complémentaires. */
+    public function infos(string $cle): array
+    {
+        return array_values((array) (($this->infos_complementaires ?? [])[$cle] ?? []));
+    }
+
+    /** Informations complémentaires à afficher dans la fiche : libellé => valeur. */
+    public function infosLignes(): array
+    {
+        $L = [];
+        $pv = $this->infos('points_vente');
+        if ($pv) $L['Points de vente'] = (string) count($pv);
+        foreach ($pv as $i => $x) $L['Point de vente '.($i + 1)] = trim(($x['nom'] ?? '').(($x['nom'] ?? '') !== '' && ($x['adresse'] ?? '') !== '' ? ' — ' : '').($x['adresse'] ?? ''));
+        foreach ($this->infos('telephones') as $i => $x) $L['Téléphone'.(($x['libelle'] ?? '') !== '' ? ' ('.$x['libelle'].')' : ' '.($i + 2))] = $x['numero'] ?? '';
+        foreach ($this->infos('emails') as $i => $x) $L['E-mail'.(($x['libelle'] ?? '') !== '' ? ' ('.$x['libelle'].')' : ' '.($i + 2))] = $x['email'] ?? '';
+        foreach ($this->infos('autres') as $x) $L[$x['libelle'] ?? 'Information'] = $x['valeur'] ?? '';
+        return $L;
+    }
+
+    /** Numéro WhatsApp au format international, chiffres seuls (216 ajouté à un numéro tunisien à 8 chiffres). */
+    public function whatsappNumero(): ?string
+    {
+        $n = preg_replace('/\D/', '', (string) $this->whatsapp);
+        if (str_starts_with((string) $this->whatsapp, '00')) $n = substr($n, 2);
+        if (strlen($n) === 8) $n = '216'.$n;
+        return strlen($n) >= 8 ? $n : null;
+    }
+
+    /** Lien WhatsApp (wa.me) vers la conversation du client, avec un message prêt à envoyer. */
+    public function whatsappLien(?string $message = null): ?string
+    {
+        $n = $this->whatsappNumero();
+        return $n ? 'https://wa.me/'.$n.($message !== null && $message !== '' ? '?text='.rawurlencode($message) : '') : null;
+    }
 
     /** Objet social (ou activité de la personne physique) suivi des activités secondaires, une par ligne : repris dans les statuts. */
     public function objetComplet(): string

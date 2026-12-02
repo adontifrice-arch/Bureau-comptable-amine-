@@ -45,7 +45,7 @@
     <datalist id="cpts-vte" data-plan>@foreach($pv['comptes'] as $c)<option value="{{ $c['compte'] }}">★ TVA {{ (float) $c['tva_taux'] }} % — {{ \App\Services\Compta::libelle($c['compte']) }}</option>@endforeach @foreach($produits as $n => $l)@continue(in_array((string) $n, $propV, true))<option value="{{ $n }}">{{ $l }}</option>@endforeach</datalist>
     <form method="POST" enctype="multipart/form-data"
           x-data="factureVentilee(@js(['modeles' => $mVte->mapWithKeys(fn ($m) => [$m->id => $m->valeurs()]), 'defaut' => $pv['comptes'], 'taux' => \App\Services\Saisie::tauxParDefaut($pv),
-              'vide' => ['timbre' => (float) $pv['timbre'], 'compte' => (string) $pv['compte'], 'date' => now()->format('Y-m-d')]]))"
+              'vide' => ['timbre' => (float) $pv['timbre'], 'compte' => (string) $pv['compte'], 'date' => \App\Support\Exercice::dateParDefaut($client->id)]]))"
           @fv-edit.window="ouvrir($event.detail)"
           :action="e.id ? '{{ url('comptabilite/ventes') }}/' + e.id : '{{ route('compta.ventes.store') }}'" class="grid gap-4 md:grid-cols-3">@csrf
         <template x-if="e.id"><input type="hidden" name="_method" value="PUT"></template>
@@ -53,7 +53,7 @@
             <div class="md:col-span-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/40"><label class="label" for="fv-mod">Saisie rapide : partir d’un modèle</label>
                 <select id="fv-mod" class="input" @change="appliquer($event.target.value); $event.target.value = ''"><option value="">— choisir un modèle —</option>@foreach($mVte as $m)<option value="{{ $m->id }}">{{ $m->nom }}{{ count($m->lignes()) > 1 ? ' · '.count($m->lignes()).' comptes' : ($m->compte ? ' · '.$m->compte : '') }}</option>@endforeach</select></div>
         @endif
-        <div><label class="label" for="fv-date">Date *</label><input id="fv-date" type="date" name="date" class="input" x-model="e.date" required></div>
+        <div><label class="label" for="fv-date">Date *</label><input id="fv-date" type="date" name="date" {!! \App\Support\Exercice::bornes($client->id) !!} class="input" x-model="e.date" required></div>
         <div class="md:col-span-2"><label class="label" for="fv-tiers">Client (acheteur) *</label><input id="fv-tiers" name="tiers" class="input" x-model="e.tiers" required></div>
         <div><label class="label" for="fv-mf">Matricule fiscal</label><input id="fv-mf" name="matricule_fiscal" class="input" x-model="e.matricule_fiscal"></div>
         <div><label class="label" for="fv-ref">N° de facture</label><input id="fv-ref" name="reference" class="input" x-model="e.reference"></div>

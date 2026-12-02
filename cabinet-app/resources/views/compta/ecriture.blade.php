@@ -56,7 +56,7 @@
         <form method="POST" action="{{ route('compta.ecritures.update', $e) }}" class="card card-b space-y-4" x-show="edition" x-cloak>@csrf @method('PUT')
             <h2 class="card-t">Modifier l’écriture</h2>
             <div class="grid gap-4 md:grid-cols-4">
-                <div><label class="label" for="e-date">Date</label><input id="e-date" type="date" name="date" class="input" value="{{ old('date', $e->date->format('Y-m-d')) }}" required></div>
+                <div><label class="label" for="e-date">Date</label><input id="e-date" type="date" name="date" {!! \App\Support\Exercice::bornes($e->client_id) !!} class="input" value="{{ old('date', $e->date->format('Y-m-d')) }}" required></div>
                 <div><label class="label" for="e-jnl">Journal</label><select id="e-jnl" name="journal" class="input">@foreach(\App\Models\Ecriture::journaux($e->client_id) as $k => $j)<option value="{{ $k }}" @selected(old('journal', $e->journal) === $k)>{{ $j }}</option>@endforeach</select></div>
                 <div class="md:col-span-2"><label class="label" for="e-lib">Libellé</label><input id="e-lib" name="libelle" class="input" value="{{ old('libelle', $e->libelle) }}" required maxlength="255"></div>
             </div>

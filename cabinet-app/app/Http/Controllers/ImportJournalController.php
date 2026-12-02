@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Ecriture;
+use App\Models\ModeleImport;
 use App\Services\ImportJournal;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -15,15 +16,22 @@ class ImportJournalController extends Controller
         $client = $this->dossier($r);
         abort_unless($client, 404);
         $d = $r->validate([
+            'modele' => 'nullable|integer',
             'journal' => ['required', Rule::in(array_keys(Ecriture::journaux($client->id)))],
-            'type' => ['required', Rule::in(array_keys(ImportJournal::TYPES))],
+            'type' => ['required_without:modele', 'nullable', Rule::in(array_keys(ImportJournal::TYPES))],
             'date' => 'nullable|date',
             'fichier' => 'required|file|max:20480|extensions:xlsx,xls,ods,csv,txt',
         ], ['fichier.extensions' => 'Formats acceptés : Excel (.xlsx, .xls, .ods) ou CSV.', 'journal.in' => 'Choisissez un journal du dossier.']);
+        $modele = null;
+        if (! empty($d['modele'])) {
+            $modele = ModeleImport::where('client_id', $client->id)->find($d['modele']);
+            if (! $modele) return back()->withInput()->with('err', 'Modèle d’import introuvable dans ce dossier.');
+            $d['type'] = $modele->type;                                   // le modèle fixe le tableau
+        }
         $f = $r->file('fichier');
         try {
             $rows = ImportJournal::lire($f->getRealPath(), strtolower($f->getClientOriginalExtension()));
-            $E = ImportJournal::ecritures($rows, $d['type'], $client->id, $d['journal'], $d['date'] ?? null);
+            $E = ImportJournal::ecritures($rows, $d['type'], $client->id, $d['journal'], $d['date'] ?? null, $modele);
             $n = ImportJournal::passer($client->id, $d['journal'], $E, $r->user()->id);
         } catch (\App\Exceptions\CompteInexistant $e) {
             return back()->withInput()->with('err', 'Import refusé : '.$e->getMessage());
@@ -33,7 +41,7 @@ class ImportJournalController extends Controller
             return back()->withInput()->with('err', 'Lecture du fichier impossible : '.$e->getMessage());
         }
         $total = collect($E)->sum(fn ($e) => collect($e['lignes'])->sum('debit'));
-        $this->log('Import Excel ('.ImportJournal::TYPES[$d['type']].', '.$f->getClientOriginalName().') : '.$n.' écriture(s) au journal '.$d['journal'], $client->id);
+        $this->log('Import Excel ('.ImportJournal::TYPES[$d['type']].($modele ? ', modèle « '.$modele->nom.' »' : '').', '.$f->getClientOriginalName().') : '.$n.' écriture(s) au journal '.$d['journal'], $client->id);
         $annee = (int) substr((string) collect($E)->min('date'), 0, 4) ?: now()->year;
         return redirect()->route('compta.index', ['tab' => 'jnl', 'journal' => $d['journal'], 'annee' => $annee])
             ->with('ok', $n.' écriture(s) importée(s) au journal '.$d['journal'].' — total '.tnd($total).'. Elles figurent aussi dans « Journal par lot ».');

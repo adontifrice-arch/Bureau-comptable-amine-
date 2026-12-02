@@ -43,6 +43,14 @@ class ClientRequest extends FormRequest
         $this->merge(['associes' => $associes]);
         if ($this->input('gerant_apport') !== 'mixte') $this->merge(['gerant_parts_nature' => null]);
 
+        // Informations complémentaires : lignes entièrement vides ignorées, chaque valeur nettoyée
+        $infos = [];
+        foreach (Client::INFOS as $cle => [, $champs]) {
+            $infos[$cle] = array_values(array_filter(array_map(fn ($l) => array_map(fn ($c) => trim((string) (((array) $l)[$c] ?? '')), array_combine(array_keys($champs), array_keys($champs))),
+                (array) (($this->input('infos') ?? [])[$cle] ?? [])), fn ($l) => implode('', $l) !== ''));
+        }
+        $this->merge(['infos' => $infos]);
+
         // Activités secondaires : une par ligne saisie, lignes vides ignorées.
         $this->merge(['activites_secondaires' => array_values(array_filter(array_map(fn ($x) => is_string($x) ? trim($x) : null, (array) $this->input('activites_secondaires', [])), fn ($x) => $x !== null && $x !== ''))]);
 
@@ -122,6 +130,11 @@ class ClientRequest extends FormRequest
             'adresse' => 'nullable|max:255', 'gouvernorat' => 'nullable|in:'.implode(',', Client::GOUVERNORATS),
             'objet_social' => 'nullable|max:5000', 'activites_secondaires' => 'array|max:'.Client::ACTIVITES_SECONDAIRES_MAX, 'activites_secondaires.*' => 'string|max:500',
             'email' => 'nullable|email|max:255', 'telephone' => 'nullable|max:50',
+            'whatsapp' => ['nullable', 'max:30', 'regex:/^\+?[\d\s().-]{8,}$/'],
+            'infos' => 'array', 'infos.points_vente' => 'array|max:50', 'infos.points_vente.*.nom' => 'nullable|max:150', 'infos.points_vente.*.adresse' => 'nullable|max:255',
+            'infos.telephones' => 'array|max:10', 'infos.telephones.*.libelle' => 'nullable|max:60', 'infos.telephones.*.numero' => 'required|max:50',
+            'infos.emails' => 'array|max:10', 'infos.emails.*.libelle' => 'nullable|max:60', 'infos.emails.*.email' => 'required|email|max:255',
+            'infos.autres' => 'array|max:20', 'infos.autres.*.libelle' => 'required|max:100', 'infos.autres.*.valeur' => 'nullable|max:500',
 
             'gerant_civilite' => 'nullable|in:M,Mme', 'gerant_nom' => 'nullable|max:255', 'gerant_cin' => 'nullable|max:50', 'gerant_cin_date' => $date, 'gerant_cin_lieu' => 'nullable|max:100',
             'gerant_carte_sejour' => 'nullable|max:50', 'gerant_passeport' => 'nullable|max:50', 'gerant_passeport_date' => $date,
@@ -152,6 +165,10 @@ class ClientRequest extends FormRequest
             'cadres_legaux.*.cadre.required' => 'Choisissez le cadre légal de chaque ligne renseignée.',
             'categories_revenus.required_if' => 'Cochez au moins une catégorie de revenus.',
             'matricule_fiscal.regex' => 'Le matricule fiscal doit comporter 7 chiffres suivis d’une lettre (ex. 1234567/A/M/000).',
+            'whatsapp.regex' => 'Le numéro WhatsApp ne comporte que des chiffres (8 au moins), avec l’indicatif du pays pour un numéro étranger (ex. +33 6 12 34 56 78).',
+            'infos.telephones.*.numero.required' => 'Indiquez le numéro de chaque téléphone ajouté.',
+            'infos.emails.*.email.required' => 'Indiquez l’adresse de chaque e-mail ajouté.', 'infos.emails.*.email.email' => 'Une adresse e-mail complémentaire n’est pas valide.',
+            'infos.autres.*.libelle.required' => 'Donnez un libellé à chaque information ajoutée.',
             'compte_comptable.regex' => 'Le compte comptable client doit commencer par 411 (ex. 411001).',
             'gerant_passeport_validite.after_or_equal' => 'La date de validité du passeport doit suivre sa date de délivrance.',
             'associes.*.nom.required' => 'Le nom de chaque associé est obligatoire.',
@@ -237,7 +254,9 @@ class ClientRequest extends FormRequest
     /** Données de la fiche client (sans les associés), avec les valeurs déduites. */
     public function client(): array
     {
-        $d = collect($this->validated())->except('associes')->all();
+        $d = collect($this->validated())->except(['associes', 'infos'])->all();
+        $infos = array_filter((array) ($this->validated()['infos'] ?? []));
+        $d['infos_complementaires'] = $infos ?: null;
         $d['honoraires_mensuels'] = $d['honoraires_mensuels'] ?? 0;
         if ($d['type_personne'] === 'physique' && empty($d['forme'])) $d['forme'] = 'Personne physique';
         if (array_key_exists('chef_famille', $d) && $d['chef_famille'] !== null) $d['chef_famille'] = (bool) $d['chef_famille'];
