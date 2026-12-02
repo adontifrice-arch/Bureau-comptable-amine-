@@ -30,9 +30,10 @@ class Cession
         return $s;
     }
 
-    /** Ville du siège : la partie de l'adresse qui suit le code postal (« 2036 Soukra » → Soukra). */
+    /** Lieu de signature : gouvernorat du siège, sinon la partie de l'adresse qui suit le code postal (« 2036 Soukra » → Soukra). */
     public static function ville(Client $c): string
     {
+        if (trim((string) $c->gouvernorat) !== '') return trim($c->gouvernorat);
         $lieu = rtrim(Balises::lieu($c), '. ');
         return preg_match('/\b\d{4}\s+([^\d,]+)$/u', $lieu, $m) ? trim($m[1]) : $lieu;
     }
@@ -84,7 +85,7 @@ class Cession
             .$forme.' '.$societe.' à charge des obligations résultant de la propriété des sus dits parts sociales.');
         $h .= '<h3>Article 5 :</h3>'.self::P('Les frais du présent contrat sont à la charge de l’acquéreur qui s’y oblige et déclare en outre faire élection de domicile à '.$e($ville).'.');
 
-        $h .= self::P('Fait en autant d’exemplaires que de droit et de bonne foi à '.$e($ville).' le '.(! empty($d['date']) ? dlong($d['date']) : $V));
+        $h .= self::P('Fait à '.$e($ville).' en autant d’exemplaires que de droit et de bonne foi, le '.(! empty($d['date']) ? dlong($d['date']) : $V).'.');
         $col = fn ($titre, $nom) => '<td style="width:50%; text-align:center; vertical-align:top; padding:4px"><b>'.$titre.'</b><br><br><br>'.$nom.'</td>';
         return $h.'<table style="width:100%; margin-top:30px"><tr>'
             .$col(Balises::accord($cess, 'L’ACHETEUR', 'L’ACHETEUSE', 'L’ACHETEUR'), $nomCess)

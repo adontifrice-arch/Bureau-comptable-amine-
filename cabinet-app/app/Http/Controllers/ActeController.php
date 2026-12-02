@@ -192,6 +192,7 @@ class ActeController extends Controller
             $h .= $H(($i + 1).($i ? 'e' : 're').' résolution').$P($txt).$P('<i>Cette résolution, mise aux voix, est adoptée à l’unanimité.</i>');
         }
         $h .= $P('L’ordre du jour étant épuisé, la séance est levée. De tout ce qui précède, il a été dressé le présent procès-verbal signé par les associés présents.');
+        $h .= $P('Fait à '.$e(Cession::ville($c)).' en autant d’exemplaires que de droit, le '.dlong($d['date']).'.');
         return $h.$sig;
     }
 }

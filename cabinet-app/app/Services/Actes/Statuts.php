@@ -81,20 +81,27 @@ class Statuts
         $dinars = fn (float $x) => $x ? $e(self::lettres($x)).' dinars ('.self::chiffres($x).' DT)' : $V.' dinars';
         $apports = $as->values()->map(function ($a, $i) use ($e, $vn, $dinars, $V) {
             $montant = $vn && $a['p'] ? $a['p'] * $vn : 0;
-            $nature = ($a['ap'] ?? null) === 'nature';
-            return ($i + 1).'- '.$e(Balises::nomCivil($a)).' apporte à la présente société '.($nature ? 'des biens en nature évalués à la somme de ' : 'la somme de ')
-                .($montant ? $e(mb_strtoupper(self::lettres($montant))).' ('.self::chiffres($montant).') dinars' : $V.' dinars')
+            $somme = fn ($m) => $m ? $e(mb_strtoupper(self::lettres($m))).' ('.self::chiffres($m).') dinars' : $V.' dinars';
+            $nat = Balises::partsNature($a);
+            $apport = match (true) {
+                ($a['ap'] ?? null) === 'mixte' && $vn && $nat => 'la somme de '.$somme(Balises::partsNumeraire($a) * $vn).' en numéraire et des biens en nature évalués à la somme de '.$somme($nat * $vn)
+                    .', soit au total '.$somme($montant),
+                ($a['ap'] ?? null) === 'mixte' => 'en numéraire et en nature la somme de '.$somme($montant),
+                ($a['ap'] ?? null) === 'nature' => 'des biens en nature évalués à la somme de '.$somme($montant),
+                default => 'la somme de '.$somme($montant),
+            };
+            return ($i + 1).'- '.$e(Balises::nomCivil($a)).' apporte à la présente société '.$apport
                 .' et reçoit en rémunération de son apport '.($a['p'] ? $e(self::lettres($a['p'])).' ('.$a['p'].')' : $V).' parts de '.$dinars($vn).' chacune à créer à cet effet.';
         })->all();
         $td = fn ($x, $al = 'right') => '<td style="border:1px solid #000; padding:4px; text-align:'.$al.'">'.$x.'</td>';
         $th = fn ($x) => '<th style="border:1px solid #000; padding:4px; text-align:center">'.$x.'</th>';
         $lignes = $as->map(function ($a) use ($e, $vn, $np, $td) {
             $m = $vn && $a['p'] ? $a['p'] * $vn : 0;
-            $nature = ($a['ap'] ?? null) === 'nature';
-            return '<tr>'.$td($e(Balises::nomCivil($a)), 'left').$td(self::chiffres($nature ? $m : 0)).$td(self::chiffres($nature ? 0 : $m)).$td(self::chiffres($m))
+            $nat = $vn * Balises::partsNature($a);
+            return '<tr>'.$td($e(Balises::nomCivil($a)), 'left').$td(self::chiffres($nat)).$td(self::chiffres($m - $nat)).$td(self::chiffres($m))
                 .$td($np && $a['p'] ? rtrim(rtrim(number_format($a['p'] / $np * 100, 2, ',', ''), '0'), ',').' %' : '').'</tr>';
         })->implode('');
-        $totNat = $as->filter(fn ($a) => ($a['ap'] ?? null) === 'nature')->sum(fn ($a) => $vn * (int) $a['p']);
+        $totNat = $as->sum(fn ($a) => $vn * Balises::partsNature($a));
         $totApp = $as->sum(fn ($a) => $vn * (int) $a['p']);
         $tableau = '<table style="border-collapse:collapse; width:100%"><thead><tr>'.$th('Associé').$th('Apport en nature').$th('Apport en numéraire').$th('Total en DT').$th('%').'</tr></thead><tbody>'
             .$lignes.'<tr>'.$td('<b>Total</b>', 'left').$td(self::chiffres($totNat)).$td(self::chiffres($totApp - $totNat)).$td(self::chiffres($totApp)).$td($totApp ? '100 %' : '').'</tr></tbody></table>';
@@ -239,11 +246,8 @@ class Statuts
             $h .= '<h3>ARTICLE '.($i === 0 ? 'PREMIER' : $i + 1).' : '.mb_strtoupper($a[0]).'</h3>'.$a[1];
         }
 
-        // Signatures des associés et du gérant
-        // Ville : après le code postal (« … Montplaisir 1073 Tunis »), sinon fin de l'adresse
-        $lieu = rtrim(Balises::lieu($c), '. ');
-        if (preg_match('/\b\d{4}\s+([^\d,]+)$/u', $lieu, $m)) $lieu = trim($m[1]);
-        $h .= '<p style="margin-top:20px">Fait à '.$e(mb_strtoupper($lieu)).' en autant d’exemplaires que de droit.<br>Le '.(! empty($d['date']) ? dfr($d['date'], 'd-m-Y') : Balises::VIDE).'</p>';
+        // Signatures des associés et du gérant ; lieu : gouvernorat du siège
+        $h .= '<p style="margin-top:20px">Fait à '.$e(mb_strtoupper(Cession::ville($c))).' en autant d’exemplaires que de droit.<br>Le '.(! empty($d['date']) ? dfr($d['date'], 'd-m-Y') : Balises::VIDE).'</p>';
         $h .= '<p>Lu et approuvé :</p><p style="text-align:center"><b>LES ASSOCIÉS</b></p>';
         $h .= '<table style="width:100%"><tr>'.$as->map(fn ($x) => '<td style="text-align:center; vertical-align:top; padding:4px">'.$e(Balises::nomCivil($x)).'</td>')->implode('').'</tr></table>';
         return $h.'<p style="margin-top:60px; text-align:center"><b>LE GÉRANT</b><br>'.$e($c->gerant_nom ? Balises::nomCivil(Balises::gerant($c)) : Balises::VIDE).'</p>';
@@ -283,7 +287,7 @@ class Statuts
             ['Capital social', $P('Le capital social est fixé à '.$e($v['CAPITAL']).', divisé en '.$e($np ?: Balises::VIDE).' parts sociales d’une valeur nominale de '.$e($vn).' chacune, entièrement souscrites et libérées.')
                 .($as->isEmpty() ? '' : $P('Les parts sont souscrites et libérées comme suit :').$liste($as->map(fn ($a) => $e(Balises::nomCivil($a)).' : '.($a['p'] ?: Balises::VIDE).' parts'
                     .($c->valeur_nominale && $a['p'] ? ' de '.$e($vn).' chacune, soit '.tnd($a['p'] * $c->valeur_nominale) : '')
-                    .', apport '.(($a['ap'] ?? null) === 'nature' ? 'en nature' : (($a['ap'] ?? null) === 'numeraire' ? 'en numéraire' : 'en numéraire ou en nature (à préciser)')).'.')))],
+                    .', apport '.(in_array($a['ap'] ?? null, ['numeraire', 'nature', 'mixte'], true) ? Balises::libelleApport($a) : 'en numéraire ou en nature (à préciser)').'.')))],
             ['Répartition des parts', $P('Les '.$e($np ?: Balises::VIDE).' parts sociales sont attribuées comme suit :')
                 .$liste($as->map(fn ($a) => $e(Balises::nomCivil($a)).' : '.($a['p'] ?: Balises::VIDE).' parts'.($a['pd'] ? ', numérotées de '.$a['pd'].' à '.$a['pf'].' inclus' : '')))],
             ['Gérance', $P($gerance)],
@@ -306,7 +310,7 @@ class Statuts
         foreach (self::articles($c, $d) as $i => [$titre, $corps]) {
             $h .= '<h3>Article '.($i + 1).' – '.$titre.'</h3>'.$corps;
         }
-        $h .= '<p>Fait à '.$e(Balises::lieu($c)).', le '.dlong($d['date'] ?? null).', en quatre exemplaires originaux.</p>';
+        $h .= '<p>Fait à '.$e(Cession::ville($c)).' en autant d’exemplaires que de droit, le '.dlong($d['date'] ?? null).'.</p>';
         return $h.'<p style="margin-top:30px">'.$as->map(fn ($a) => $e(Balises::nomCivil($a)).' : ……………………')->implode('<br>').'</p>';
     }
 }

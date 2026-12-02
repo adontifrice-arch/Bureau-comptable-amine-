@@ -44,7 +44,7 @@ class CessionPartsTest extends TestCase
         $this->assertStringContainsString('moyennant le prix forfaitaire global de 2 000 dinars, payé par Mr Bilel Ajej à Mme Amira Joudi, qui les reconnaît', $h);
         $this->assertStringContainsString('<h3>Article 5 :</h3>', $h);
         $this->assertStringContainsString('faire élection de domicile à Tunis.', $h);
-        $this->assertStringContainsString('Fait en autant d’exemplaires que de droit et de bonne foi à Tunis le 30 mai 2022', $h);
+        $this->assertStringContainsString('Fait à Tunis en autant d’exemplaires que de droit et de bonne foi, le 30 mai 2022.', $h);
         $this->assertStringContainsString('<b>L’ACHETEUR</b><br><br><br>Mr Bilel Ajej', $h);
         $this->assertStringContainsString('<b>LA VENDEUSE</b><br><br><br>Mme Amira Joudi', $h);
     }

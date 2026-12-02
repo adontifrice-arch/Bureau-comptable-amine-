@@ -66,7 +66,17 @@ class Client extends Model
 
     /** Champs propres à une personne morale, vidés pour une personne physique. */
     public const CHAMPS_MORALE = ['capital', 'nb_parts', 'valeur_nominale', 'gerant_nomination_date', 'gerant_nomination_duree',
-        'gerant_associe', 'gerant_parts', 'gerant_parts_de', 'gerant_parts_a', 'gerant_apport', 'mode_depot'];
+        'gerant_associe', 'gerant_parts', 'gerant_parts_de', 'gerant_parts_a', 'gerant_apport', 'gerant_parts_nature', 'mode_depot', 'objet_social'];
+
+    /** Gouvernorats de Tunisie : lieu de signature des actes (« Fait à Tunis… »). */
+    public const GOUVERNORATS = ['Ariana', 'Béja', 'Ben Arous', 'Bizerte', 'Gabès', 'Gafsa', 'Jendouba', 'Kairouan', 'Kasserine', 'Kébili', 'Le Kef', 'Mahdia',
+        'La Manouba', 'Médenine', 'Monastir', 'Nabeul', 'Sfax', 'Sidi Bouzid', 'Siliana', 'Sousse', 'Tataouine', 'Tozeur', 'Tunis', 'Zaghouan'];
+
+    /** Apport d'un associé : en numéraire, en nature, ou les deux (parts en nature précisées, le reste en numéraire). */
+    public const APPORTS = ['numeraire' => 'En numéraire', 'nature' => 'En nature', 'mixte' => 'En numéraire et en nature'];
+
+    /** Nombre maximal d'activités secondaires. */
+    public const ACTIVITES_SECONDAIRES_MAX = 10;
 
     /** Personne morale : mode de dépôt des déclarations mensuelles (échéance le 20 ou le 28 du mois suivant). */
     /** Civilité du gérant, de la personne physique et des associés (accords dans les actes). */
@@ -96,7 +106,14 @@ class Client extends Model
         return (int) collect($this->enfants_charge ?? [])->take(self::ENFANTS_DEDUCTIBLES)->sum(fn ($e) => self::TYPES_ENFANT[$e['type'] ?? ''][1] ?? 0);
     }
 
-    protected $casts = ['enfants_charge'=>'array','chef_famille'=>'boolean','cadres_legaux'=>'array','categories_revenus'=>'array','paie_config'=>'array','gerant_cin_date'=>'date','gerant_passeport_date'=>'date','gerant_passeport_validite'=>'date','gerant_naissance_date'=>'date','gerant_nomination_date'=>'date','gerant_associe'=>'boolean'];
+    protected $casts = ['enfants_charge'=>'array','chef_famille'=>'boolean','cadres_legaux'=>'array','categories_revenus'=>'array','paie_config'=>'array','gerant_cin_date'=>'date','gerant_passeport_date'=>'date','gerant_passeport_validite'=>'date','gerant_naissance_date'=>'date','gerant_nomination_date'=>'date','gerant_associe'=>'boolean','activites_secondaires'=>'array'];
+
+    /** Objet social (ou activité de la personne physique) suivi des activités secondaires, une par ligne : repris dans les statuts. */
+    public function objetComplet(): string
+    {
+        return collect([$this->estPhysique() ? $this->activite : $this->objet_social])->merge($this->activites_secondaires ?? [])
+            ->map(fn ($x) => trim((string) $x))->filter()->implode("\n");
+    }
 
     public function associes() { return $this->hasMany(Associe::class); }
     public function echeances() { return $this->hasMany(Echeance::class); }

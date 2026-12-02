@@ -37,7 +37,7 @@ class ListeAssocies
                 ! empty($a['cs']) => ['CARTE DE SEJOUR', $a['cs']],
                 default => ['', ''],
             };
-            $societe = ! empty($a['iu']) || ! empty($a['rcs']) || (! $a['civ'] && preg_match('/^(st[ée]|soci[ée]t[ée])\b|\b(sarl|suarl|s\.?a\.?|sas|sasu|ltd|gmbh|holding)\b/iu', (string) $a['nom']));
+            $societe = Balises::estSociete($a) || ! empty($a['iu']) || ! empty($a['rcs']) || (! $a['civ'] && preg_match('/^(st[ée]|soci[ée]t[ée])\b|\b(sarl|suarl|s\.?a\.?|sas|sasu|ltd|gmbh|holding)\b/iu', (string) $a['nom']));
             return [
                 'genre' => match ($a['civ'] ?? null) { 'M' => 'MR', 'Mme' => 'MME', default => $societe ? 'STE' : '' },
                 'nom' => mb_strtoupper(trim((string) $a['nom'])),
@@ -45,8 +45,8 @@ class ListeAssocies
                 'numero' => (string) $numero,
                 'naissance' => $a['dn'] ?? null,
                 'nationalite' => mb_strtoupper((string) ($a['nat'] ?? '')),
-                'numeraire' => ($a['ap'] ?? 'numeraire') === 'nature' ? 0 : $parts,
-                'nature' => ($a['ap'] ?? 'numeraire') === 'nature' ? $parts : 0,
+                'numeraire' => $parts - Balises::partsNature(['p' => $parts] + $a),
+                'nature' => Balises::partsNature(['p' => $parts] + $a),
                 'total' => $parts,
             ];
         })->filter(fn ($l) => $l['nom'] !== '' && $l['nom'] !== mb_strtoupper(Balises::VIDE))->values()->all();

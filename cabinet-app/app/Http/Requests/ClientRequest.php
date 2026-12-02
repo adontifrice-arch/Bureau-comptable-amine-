@@ -32,9 +32,19 @@ class ClientRequest extends FormRequest
             $a = array_map(fn ($v) => is_string($v) && trim($v) === '' ? null : $v, array_intersect_key($a, array_flip(Associe::CHAMPS)));
             $a['nom'] = trim($a['nom']);
             $a['apport'] = $a['apport'] ?? 'numeraire';
-            $associes[] = array_merge($a, self::piecesInutiles($a['nationalite'] ?? null));
+            if ($a['apport'] !== 'mixte') $a['parts_nature'] = null;
+            // Associé personne physique : ni identifiant unique ni RCS ; société : ni civilité, ni pièce d'identité, ni naissance.
+            $a['type_personne'] = ($a['type_personne'] ?? null) ?: (! empty($a['identifiant_unique']) || ! empty($a['rcs']) ? 'morale' : 'physique');
+            $a = $a['type_personne'] === 'morale'
+                ? array_merge($a, array_fill_keys(Associe::CHAMPS_PHYSIQUE, null))
+                : array_merge($a, array_fill_keys(Associe::CHAMPS_MORALE, null), self::piecesInutiles($a['nationalite'] ?? null));
+            $associes[] = $a;
         }
         $this->merge(['associes' => $associes]);
+        if ($this->input('gerant_apport') !== 'mixte') $this->merge(['gerant_parts_nature' => null]);
+
+        // Activités secondaires : une par ligne saisie, lignes vides ignorées.
+        $this->merge(['activites_secondaires' => array_values(array_filter(array_map(fn ($x) => is_string($x) ? trim($x) : null, (array) $this->input('activites_secondaires', [])), fn ($x) => $x !== null && $x !== ''))]);
 
         // Cadre légal de l'activité : lignes vides ignorées, champs vides ramenés à null.
         $cadres = [];
@@ -109,7 +119,9 @@ class ClientRequest extends FormRequest
             'cadres_legaux.*.organisme' => 'nullable|in:'.implode(',', array_keys(Client::ORGANISMES_INVESTISSEMENT)),
             'cadres_legaux.*.numero' => 'nullable|max:50', 'cadres_legaux.*.date_declaration' => $date,
             'cadres_legaux.*.date_entree' => $date,
-            'adresse' => 'nullable|max:255', 'email' => 'nullable|email|max:255', 'telephone' => 'nullable|max:50',
+            'adresse' => 'nullable|max:255', 'gouvernorat' => 'nullable|in:'.implode(',', Client::GOUVERNORATS),
+            'objet_social' => 'nullable|max:5000', 'activites_secondaires' => 'array|max:'.Client::ACTIVITES_SECONDAIRES_MAX, 'activites_secondaires.*' => 'string|max:500',
+            'email' => 'nullable|email|max:255', 'telephone' => 'nullable|max:50',
 
             'gerant_civilite' => 'nullable|in:M,Mme', 'gerant_nom' => 'nullable|max:255', 'gerant_cin' => 'nullable|max:50', 'gerant_cin_date' => $date, 'gerant_cin_lieu' => 'nullable|max:100',
             'gerant_carte_sejour' => 'nullable|max:50', 'gerant_passeport' => 'nullable|max:50', 'gerant_passeport_date' => $date,
@@ -117,7 +129,7 @@ class ClientRequest extends FormRequest
             'gerant_adresse' => 'nullable|max:255', 'gerant_naissance_date' => 'nullable|date|before:today', 'gerant_naissance_lieu' => 'nullable|max:100',
             'gerant_nomination_date' => $date, 'gerant_nomination_duree' => 'nullable|max:100', 'gerant_associe' => 'nullable|in:0,1',
             'gerant_parts' => 'nullable|integer|min:1', 'gerant_parts_de' => 'nullable|integer|min:1', 'gerant_parts_a' => 'nullable|integer|min:1',
-            'gerant_apport' => 'nullable|in:numeraire,nature',
+            'gerant_apport' => 'nullable|in:'.implode(',', array_keys(Client::APPORTS)), 'gerant_parts_nature' => 'nullable|integer|min:1|required_if:gerant_apport,mixte',
 
             'associes' => 'array',
             'associes.*.nom' => 'required|max:255', 'associes.*.cin' => 'nullable|max:50', 'associes.*.cin_date' => $date,
@@ -125,7 +137,8 @@ class ClientRequest extends FormRequest
             'associes.*.passeport_date' => $date, 'associes.*.passeport_validite' => $date, 'associes.*.nationalite' => 'nullable|max:100',
             'associes.*.adresse' => 'nullable|max:255', 'associes.*.naissance_date' => $date, 'associes.*.naissance_lieu' => 'nullable|max:100',
             'associes.*.parts' => 'nullable|integer|min:1', 'associes.*.parts_de' => 'nullable|integer|min:1', 'associes.*.parts_a' => 'nullable|integer|min:1',
-            'associes.*.apport' => 'in:numeraire,nature', 'associes.*.civilite' => 'nullable|in:M,Mme', 'associes.*.identifiant_unique' => 'nullable|max:30', 'associes.*.rcs' => 'nullable|max:50',
+            'associes.*.apport' => 'in:'.implode(',', array_keys(Client::APPORTS)), 'associes.*.parts_nature' => 'nullable|integer|min:1|required_if:associes.*.apport,mixte',
+            'associes.*.type_personne' => 'in:physique,morale', 'associes.*.civilite' => 'nullable|in:M,Mme', 'associes.*.identifiant_unique' => 'nullable|max:30', 'associes.*.rcs' => 'nullable|max:50',
         ];
     }
 
@@ -142,6 +155,9 @@ class ClientRequest extends FormRequest
             'compte_comptable.regex' => 'Le compte comptable client doit commencer par 411 (ex. 411001).',
             'gerant_passeport_validite.after_or_equal' => 'La date de validité du passeport doit suivre sa date de délivrance.',
             'associes.*.nom.required' => 'Le nom de chaque associé est obligatoire.',
+            'associes.*.parts_nature.required_if' => 'Apport en numéraire et en nature : indiquez le nombre de parts rémunérant l’apport en nature.',
+            'gerant_parts_nature.required_if' => 'Apport du gérant en numéraire et en nature : indiquez le nombre de parts rémunérant l’apport en nature.',
+            'activites_secondaires.max' => 'La fiche compte au plus '.Client::ACTIVITES_SECONDAIRES_MAX.' activités secondaires.',
         ];
     }
 
@@ -167,10 +183,10 @@ class ClientRequest extends FormRequest
             // Détenteurs de parts : le gérant s'il est associé, puis chaque associé.
             $holders = [];
             if (($d['gerant_associe'] ?? null) === '1' || ($d['gerant_associe'] ?? null) === 1) {
-                $holders[] = ['key' => 'gerant_', 'nom' => $d['gerant_nom'] ?? 'le gérant', 'parts' => $d['gerant_parts'] ?? null, 'de' => $d['gerant_parts_de'] ?? null, 'a' => $d['gerant_parts_a'] ?? null];
+                $holders[] = ['key' => 'gerant_', 'nom' => $d['gerant_nom'] ?? 'le gérant', 'parts' => $d['gerant_parts'] ?? null, 'de' => $d['gerant_parts_de'] ?? null, 'a' => $d['gerant_parts_a'] ?? null, 'pn' => $d['gerant_parts_nature'] ?? null];
             }
             foreach ($d['associes'] ?? [] as $i => $a) {
-                $holders[] = ['key' => "associes.$i.", 'nom' => $a['nom'], 'parts' => $a['parts'] ?? null, 'de' => $a['parts_de'] ?? null, 'a' => $a['parts_a'] ?? null];
+                $holders[] = ['key' => "associes.$i.", 'nom' => $a['nom'], 'parts' => $a['parts'] ?? null, 'de' => $a['parts_de'] ?? null, 'a' => $a['parts_a'] ?? null, 'pn' => $a['parts_nature'] ?? null];
             }
 
             $plages = [];
@@ -196,6 +212,9 @@ class ClientRequest extends FormRequest
                     }
                     $plages[] = [(int) $de, (int) $a, $h['nom']];
                     $n ??= $nr;
+                }
+                if ($h['pn'] !== null && $n !== null && (int) $h['pn'] >= $n) {
+                    $v->errors()->add($k.'parts_nature', "{$h['nom']} : les parts en nature ({$h['pn']}) doivent être moins nombreuses que ses $n parts ; si tout l’apport est en nature, choisissez « En nature ».");
                 }
                 $total += (int) $n;
             }
@@ -227,9 +246,10 @@ class ClientRequest extends FormRequest
             $d['capital'] = r3($d['nb_parts'] * $d['valeur_nominale']);
         }
         $d['capital'] = $d['capital'] ?? 0;
+        $d['activites_secondaires'] = ($d['activites_secondaires'] ?? null) ?: null;
         $d['gerant_associe'] = isset($d['gerant_associe']) ? (bool) $d['gerant_associe'] : null;
         if (! $d['gerant_associe']) {
-            $d = array_merge($d, ['gerant_parts' => null, 'gerant_parts_de' => null, 'gerant_parts_a' => null, 'gerant_apport' => null]);
+            $d = array_merge($d, ['gerant_parts' => null, 'gerant_parts_de' => null, 'gerant_parts_a' => null, 'gerant_apport' => null, 'gerant_parts_nature' => null]);
         }
         return $d;
     }

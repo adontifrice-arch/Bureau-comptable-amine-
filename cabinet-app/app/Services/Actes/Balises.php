@@ -22,7 +22,7 @@ class Balises
             'CAPITAL' => 'Capital (ex. 10 000,000 TND)', 'NB_PARTS' => 'Nombre de parts', 'VALEUR_NOMINALE' => 'Valeur nominale d’une part',
             'SIEGE' => 'Adresse du siège', 'MATRICULE_FISCAL' => 'Matricule fiscal', 'RESIDENCE' => 'résidente / non résidente',
             'REGIME_EXPORT' => 'non / totalement / partiellement exportatrice', 'OBJET' => 'Objet social (saisi à la rédaction)',
-            'DUREE' => 'Durée de la société en années', 'DATE' => 'Date de l’acte (en toutes lettres)', 'LIEU' => 'Ville (fin de l’adresse du siège)',
+            'DUREE' => 'Durée de la société en années', 'DATE' => 'Date de l’acte (en toutes lettres)', 'LIEU' => 'Gouvernorat du siège (sinon ville de l’adresse)',
         ],
         'Gérant' => [
             'GERANT' => 'Nom du gérant', 'GERANT_CIN' => 'N° de CIN du gérant', 'GERANT_NATIONALITE' => 'Nationalité', 'GERANT_ADRESSE' => 'Adresse',
@@ -66,11 +66,11 @@ class Balises
         $c->loadMissing('associes');
         $as = $c->associes->map(fn ($a) => ['civ' => $a->civilite, 'nom' => $a->nom, 'iu' => $a->identifiant_unique, 'rcs' => $a->rcs, 'nat' => $a->nationalite, 'dn' => $a->naissance_date, 'ln' => $a->naissance_lieu, 'cin' => $a->cin,
             'cind' => $a->cin_date, 'cinl' => $a->cin_lieu, 'pas' => $a->passeport, 'pasd' => $a->passeport_date, 'pasv' => $a->passeport_validite,
-            'cs' => $a->carte_sejour, 'adr' => $a->adresse,
-            'p' => $a->parts, 'pd' => $a->parts_de, 'pf' => $a->parts_a, 'ap' => $a->apport])->values();
+            'cs' => $a->carte_sejour, 'adr' => $a->adresse, 'tp' => $a->type_personne ?: 'physique',
+            'p' => $a->parts, 'pd' => $a->parts_de, 'pf' => $a->parts_a, 'ap' => $a->apport, 'pn' => $a->parts_nature])->values();
         $gerantListe = $c->gerant_nom && $as->contains(fn ($a) => mb_strtolower(trim($a['nom'])) === mb_strtolower(trim($c->gerant_nom)));
         if ($c->gerant_nom && ! $gerantListe && ($c->gerant_associe || $as->isEmpty())) {
-            $as->prepend(self::gerant($c) + ['p' => $c->gerant_parts ?: ($as->isEmpty() ? $c->nb_parts : null), 'pd' => $c->gerant_parts_de, 'pf' => $c->gerant_parts_a, 'ap' => $c->gerant_apport]);
+            $as->prepend(self::gerant($c) + ['p' => $c->gerant_parts ?: ($as->isEmpty() ? $c->nb_parts : null), 'pd' => $c->gerant_parts_de, 'pf' => $c->gerant_parts_a, 'ap' => $c->gerant_apport, 'pn' => $c->gerant_parts_nature]);
         }
         return $as;
     }
@@ -81,6 +81,34 @@ class Balises
             'cin' => $c->gerant_cin, 'cind' => $c->gerant_cin_date, 'cinl' => $c->gerant_cin_lieu, 'pas' => $c->gerant_passeport, 'pasd' => $c->gerant_passeport_date,
             'pasv' => $c->gerant_passeport_validite, 'cs' => $c->gerant_carte_sejour,
             'adr' => $c->gerant_adresse];
+    }
+
+    /** Parts rémunérant un apport en nature : toutes (apport en nature), celles précisées (apport mixte), aucune (numéraire). */
+    public static function partsNature(array $a): int
+    {
+        $p = (int) ($a['p'] ?? 0);
+        return match ($a['ap'] ?? 'numeraire') { 'nature' => $p, 'mixte' => min($p, (int) ($a['pn'] ?? 0)), default => 0 };
+    }
+
+    /** Parts rémunérant un apport en numéraire. */
+    public static function partsNumeraire(array $a): int
+    {
+        return (int) ($a['p'] ?? 0) - self::partsNature($a);
+    }
+
+    /** « en numéraire », « en nature » ou « en numéraire (n parts) et en nature (m parts) ». */
+    public static function libelleApport(array $a): string
+    {
+        return match ($a['ap'] ?? 'numeraire') {
+            'nature' => 'en nature',
+            'mixte' => 'en numéraire ('.self::partsNumeraire($a).' parts) et en nature ('.self::partsNature($a).' parts)',
+            default => 'en numéraire',
+        };
+    }
+
+    public static function estSociete(array $x): bool
+    {
+        return ($x['tp'] ?? null) === 'morale';
     }
 
     /** Accord selon la civilité : masculin (Monsieur), féminin (Madame), forme neutre si la civilité n'est pas renseignée. */
@@ -98,6 +126,15 @@ class Balises
     /** « Madame Nom, de nationalité …, née le … à …, titulaire de la CIN n° … délivrée le … à …, demeurant à … » */
     public static function identite(array $x): string
     {
+        // Associé société : « la société X, de nationalité …, identifiant unique n° …, RCS …, dont le siège est à … »
+        if (self::estSociete($x)) {
+            $s = 'la société '.$x['nom'];
+            if (! empty($x['nat'])) $s .= ', de nationalité '.$x['nat'];
+            if (! empty($x['iu'])) $s .= ', identifiant unique n° '.$x['iu'];
+            if (! empty($x['rcs'])) $s .= ', immatriculée au '.$x['rcs'];
+            if (! empty($x['adr'])) $s .= ', dont le siège est à '.$x['adr'];
+            return $s;
+        }
         $s = self::accord($x, 'Monsieur ', 'Madame ', '').$x['nom'];
         if (! empty($x['nat'])) $s .= ', de nationalité '.$x['nat'];
         if (! empty($x['dn'])) $s .= ', '.self::accord($x, 'né', 'née', 'né(e)').' le '.dlong($x['dn']).(! empty($x['ln']) ? ' à '.$x['ln'] : '');
@@ -109,8 +146,10 @@ class Balises
         return $s;
     }
 
+    /** Lieu de signature des actes : gouvernorat du siège, sinon fin de l'adresse. */
     public static function lieu(Client $c): string
     {
+        if (trim((string) $c->gouvernorat) !== '') return trim($c->gouvernorat);
         return trim(collect(explode(',', (string) $c->adresse))->last()) ?: self::VIDE;
     }
 
@@ -180,7 +219,7 @@ class Balises
             'ASSOCIES' => $as->isEmpty() ? self::VIDE : $as->map(fn ($a) => '- '.self::identite($a))->implode("\n"),
             'REPARTITION_PARTS' => $as->isEmpty() ? self::VIDE : $as->map(fn ($a) => '- '.self::nomCivil($a).' : '.($a['p'] ?: self::VIDE).' parts'.($a['pd'] ? ', numérotées de '.$a['pd'].' à '.$a['pf'].' inclus' : ''))
                 ->push('Total : '.($np ?: self::VIDE).' parts')->implode("\n"),
-            'APPORTS' => $as->isEmpty() ? self::VIDE : $as->map(fn ($a) => '- '.self::nomCivil($a).' : apport en '.(($a['ap'] ?? 'numeraire') === 'nature' ? 'nature' : 'numéraire')
+            'APPORTS' => $as->isEmpty() ? self::VIDE : $as->map(fn ($a) => '- '.self::nomCivil($a).' : apport '.self::libelleApport($a)
                 .' de '.($c->valeur_nominale && $a['p'] ? tnd($a['p'] * $c->valeur_nominale) : self::VIDE))->implode("\n"),
             'SIGNATURES' => $as->isEmpty() ? self::VIDE : $as->map(fn ($a) => self::nomCivil($a).' : ……………………')->implode("\n"),
 

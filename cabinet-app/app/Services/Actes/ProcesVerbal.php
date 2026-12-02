@@ -121,6 +121,7 @@ class ProcesVerbal
             if ($t === 'ago') $h .= self::P('Cette résolution a été adoptée à l’unanimité.');
         }
         $h .= self::P('Plus rien n’étant à l’ordre du jour, la séance est levée.');
+        $h .= self::P('Fait à '.$e(Cession::ville($c)).' en autant d’exemplaires que de droit, le '.dlong($d['date']).'.');
 
         // Signatures : associé unique, ou associés après les opérations de l'assemblée
         $sign = $K['apres']->isEmpty() ? $K['avant'] : $K['apres'];

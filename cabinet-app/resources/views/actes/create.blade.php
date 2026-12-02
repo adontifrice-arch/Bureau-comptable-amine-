@@ -49,7 +49,7 @@
                 <p class="mt-1 text-xs text-slate-400" x-show="!modeles.some(x => x.type === t)">Aucun modèle importé pour ce type : <a href="{{ route('modeles-actes.index') }}" class="underline">importer un modèle .docx ou .txt</a>.</p>
             </div>
             <template x-if="t === 'sarl' || t === 'suarl'"><div class="grid gap-4 md:col-span-2 md:grid-cols-3">
-                <div class="md:col-span-2"><label class="label">Objet social</label><textarea name="objet" rows="3" class="input" placeholder="Une activité par ligne, ex. : La programmation informatique"></textarea><p class="mt-1 text-xs text-slate-400">Statuts SARL : chaque ligne devient un point de l’article 2, suivi des clauses usuelles (participations, opérations connexes).</p></div>
+                <div class="md:col-span-2"><label class="label">Objet social</label><textarea name="objet" rows="4" class="input" placeholder="Une activité par ligne, ex. : La programmation informatique">{{ $client->objetComplet() }}</textarea><p class="mt-1 text-xs text-slate-400">Repris de la fiche client (objet social et activités secondaires). Statuts SARL : chaque ligne devient un point de l’article 2, suivi des clauses usuelles (participations, opérations connexes).</p></div>
                 <div><label class="label">Durée (années)</label><input type="number" name="duree" value="99" class="input"></div>
             </div></template>
             <template x-if="['ago','age','mixte','cess'].includes(t)"><div class="md:col-span-2">

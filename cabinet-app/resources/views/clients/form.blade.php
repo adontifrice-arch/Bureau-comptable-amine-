@@ -6,7 +6,9 @@
           x-data="{ tp: @js(old('type_personne', $client->type_personne ?? ($edit ? ($client->estPhysique() ? 'physique' : 'morale') : (in_array(request('type'), ['physique', 'morale'], true) ? request('type') : '')))),
                     associes:@js(collect(old('associes', $associes))->values()), gas: @js((string) old('gerant_associe', $client->gerant_associe === null ? '' : ($client->gerant_associe ? '1' : '0'))),
                     np: @js((string) old('nb_parts', $client->nb_parts)), gp: @js((string) old('gerant_parts', $client->gerant_parts)), vn: @js((string) old('valeur_nominale', $client->valeur_nominale)), cap: @js((string) old('capital', $client->capital > 0 ? $client->capital : '')),
-                    addA() { this.associes.push({civilite:'',nom:'',identifiant_unique:'',rcs:'',cin:'',parts:'',apport:'numeraire'}) },
+                    addA() { this.associes.push({type_personne:'physique',civilite:'',nom:'',identifiant_unique:'',rcs:'',cin:'',parts:'',apport:'numeraire',parts_nature:''}) },
+                    gap: @js((string) old('gerant_apport', $client->gerant_apport ?? 'numeraire')),
+                    sec: @js(collect(old('activites_secondaires', $client->activites_secondaires ?? []))->values()),
                     totalParts() { return (this.gas === '1' ? (+this.gp || 0) : 0) + this.associes.reduce((s, a) => s + (+a.parts || ((+a.parts_a && +a.parts_de) ? a.parts_a - a.parts_de + 1 : 0)), 0) },
                     nat: @js((string) old('gerant_nationalite', $client->gerant_nationalite)),
                     chef: @js((string) old('chef_famille', $client->chef_famille === null ? '' : ($client->chef_famille ? '1' : '0'))),
@@ -58,8 +60,35 @@
                 <x-field label="Matricule CNSS" name="matricule_cnss" :value="$client->matricule_cnss"/>
                 <x-field label="Matricule indépendant" name="matricule_independant" :value="$client->matricule_independant"/>
                 <x-field label="Adresse du siège" name="adresse" :value="$client->adresse" span="md:col-span-2"/>
+                <x-select label="Gouvernorat" name="gouvernorat" :value="$client->gouvernorat" placeholder="— Choisir —" :options="array_combine(\App\Models\Client::GOUVERNORATS, \App\Models\Client::GOUVERNORATS)"/>
                 <x-field label="Téléphone" name="telephone" :value="$client->telephone"/>
                 <x-field label="E-mail" name="email" type="email" :value="$client->email"/>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-h"><h2 class="card-t" x-text="tp === 'physique' ? 'Activités' : 'Objet social & activités'">Objet social & activités</h2></div>
+            <div class="card-b space-y-4">
+                <div x-show="tp !== 'physique'"><label class="label" for="f-objet">Objet social</label>
+                    <textarea id="f-objet" name="objet_social" rows="3" class="input" placeholder="Une activité par ligne, ex. : La programmation informatique">{{ old('objet_social', $client->objet_social) }}</textarea>
+                    <p class="mt-1 text-xs text-slate-400">Activité principale de la société, reprise dans l’article « Objet » des statuts.</p>
+                    @error('objet_social')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror</div>
+                <div class="space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="label !mb-0">Activités secondaires : <span x-text="sec.length"></span></span>
+                        <button type="button" class="btn-secondary btn-sm" x-show="sec.length < {{ \App\Models\Client::ACTIVITES_SECONDAIRES_MAX }}" @click="sec.push(''); $nextTick(() => [...$refs.secs.querySelectorAll('input')].pop()?.focus())"><x-icon name="plus" class="h-3.5 w-3.5"/> Ajouter une activité secondaire</button>
+                    </div>
+                    <div x-ref="secs" class="space-y-2">
+                        <template x-for="(x, i) in sec" :key="i">
+                            <div class="flex items-center gap-2"><span class="w-6 text-right text-xs text-slate-400" x-text="(i + 1) + '.'"></span>
+                                <input class="input" :name="`activites_secondaires[${i}]`" x-model="sec[i]" maxlength="500" placeholder="Ex. : Le commerce de détail de matériel informatique" aria-label="Activité secondaire">
+                                <button type="button" class="btn-ghost btn-sm !text-rose-600" @click="sec.splice(i, 1)" aria-label="Retirer l’activité secondaire"><x-icon name="trash" class="h-3.5 w-3.5"/></button></div>
+                        </template>
+                    </div>
+                    <p x-show="!sec.length" class="text-sm text-slate-500">Aucune activité secondaire.</p>
+                    @error('activites_secondaires')<p class="text-xs text-rose-600">{{ $message }}</p>@enderror
+                    @error('activites_secondaires.*')<p class="text-xs text-rose-600">{{ $message }}</p>@enderror
+                </div>
             </div>
         </div>
 
@@ -172,11 +201,13 @@
                 <div x-show="tp !== 'physique'"><label class="label">Le gérant est-il associé ?</label>
                     <select name="gerant_associe" class="input" x-model="gas"><option value="">—</option><option value="1">Oui, associé</option><option value="0">Non associé</option></select></div>
                 <template x-if="gas === '1' && tp !== 'physique'">
-                    <div class="grid gap-4 md:col-span-3 md:grid-cols-4">
+                    <div class="grid gap-4 md:col-span-3 md:grid-cols-5">
                         <x-field label="Parts détenues" name="gerant_parts" type="number" :value="$client->gerant_parts" x-model="gp"/>
                         <x-field label="Parts numérotées de" name="gerant_parts_de" type="number" :value="$client->gerant_parts_de"/>
                         <x-field label="à" name="gerant_parts_a" type="number" :value="$client->gerant_parts_a"/>
-                        <x-select label="Apport" name="gerant_apport" :value="$client->gerant_apport" :options="['numeraire' => 'En numéraire', 'nature' => 'En nature']"/>
+                        <div><label class="label" for="f-gap">Apport</label>
+                            <select id="f-gap" name="gerant_apport" class="input" x-model="gap">@foreach(\App\Models\Client::APPORTS as $k => $l)<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></div>
+                        <div x-show="gap === 'mixte'"><x-field label="dont parts en nature" name="gerant_parts_nature" type="number" min="1" :value="$client->gerant_parts_nature" hint="Le reste des parts : apport en numéraire"/></div>
                     </div>
                 </template>
             </div>
@@ -187,24 +218,27 @@
             <div class="card-b space-y-3">
                 <template x-for="(a, i) in associes" :key="i">
                     <div class="grid gap-3 rounded-xl border border-slate-200 p-4 md:grid-cols-4 dark:border-slate-700">
-                        <div><label class="label">Civilité</label><select class="input" :name="`associes[${i}][civilite]`" x-model="a.civilite"><option value="">—</option><option value="M">Monsieur</option><option value="Mme">Madame</option></select></div>
-                        <div class="md:col-span-2"><label class="label">Nom et prénom</label><input class="input" :name="`associes[${i}][nom]`" x-model="a.nom"></div>
+                        <div><label class="label">Associé</label><select class="input" :name="`associes[${i}][type_personne]`" x-model="a.type_personne"><option value="physique">Personne physique</option><option value="morale">Personne morale (société)</option></select></div>
+                        <div x-show="a.type_personne !== 'morale'"><label class="label">Civilité</label><select class="input" :name="`associes[${i}][civilite]`" x-model="a.civilite"><option value="">—</option><option value="M">Monsieur</option><option value="Mme">Madame</option></select></div>
+                        <div class="md:col-span-2"><label class="label" x-text="a.type_personne === 'morale' ? 'Raison sociale' : 'Nom et prénom'">Nom et prénom</label><input class="input" :name="`associes[${i}][nom]`" x-model="a.nom"></div>
                         <div><label class="label">Nationalité</label><input class="input" list="nationalites" placeholder="Tunisienne, Française…" :name="`associes[${i}][nationalite]`" x-model="a.nationalite"></div>
-                        <div><label class="label">Identifiant unique <span class="font-normal text-slate-400">(associé société)</span></label><input class="input font-mono" placeholder="1234567A" :name="`associes[${i}][identifiant_unique]`" x-model="a.identifiant_unique"></div>
-                        <div><label class="label">RCS <span class="font-normal text-slate-400">(société étrangère)</span></label><input class="input font-mono" placeholder="834 651 820 RCS Paris" :name="`associes[${i}][rcs]`" x-model="a.rcs"></div>
-                        <div x-show="! etr(a.nationalite)"><label class="label">CIN</label><input class="input" :name="`associes[${i}][cin]`" x-model="a.cin"></div>
-                        <div x-show="! etr(a.nationalite)"><label class="label">CIN délivrée le</label><input type="date" class="input" :name="`associes[${i}][cin_date]`" x-model="a.cin_date"></div>
-                        <div x-show="! etr(a.nationalite)"><label class="label">CIN délivrée à</label><input class="input" :name="`associes[${i}][cin_lieu]`" x-model="a.cin_lieu"></div>
-                        <div x-show="! tun(a.nationalite)"><label class="label">Passeport</label><input class="input" :name="`associes[${i}][passeport]`" x-model="a.passeport"></div>
-                        <div x-show="! tun(a.nationalite)"><label class="label">Passeport délivré le</label><input type="date" class="input" :name="`associes[${i}][passeport_date]`" x-model="a.passeport_date"></div>
-                        <div x-show="! tun(a.nationalite)"><label class="label">Passeport valable jusqu’au</label><input type="date" class="input" :name="`associes[${i}][passeport_validite]`" x-model="a.passeport_validite"></div>
-                        <div x-show="! tun(a.nationalite)"><label class="label">Carte de séjour (le cas échéant)</label><input class="input" :name="`associes[${i}][carte_sejour]`" x-model="a.carte_sejour"></div>
-                        <div><label class="label">Date de naissance</label><input type="date" class="input" :name="`associes[${i}][naissance_date]`" x-model="a.naissance_date"></div>
-                        <div><label class="label">Lieu de naissance</label><input class="input" :name="`associes[${i}][naissance_lieu]`" x-model="a.naissance_lieu"></div>
-                        <div class="md:col-span-2"><label class="label">Adresse</label><input class="input" :name="`associes[${i}][adresse]`" x-model="a.adresse"></div>
+                        <div x-show="a.type_personne === 'morale'"><label class="label">Identifiant unique <span class="font-normal text-slate-400">(société tunisienne)</span></label><input class="input font-mono" placeholder="1234567A" :name="`associes[${i}][identifiant_unique]`" x-model="a.identifiant_unique"></div>
+                        <div x-show="a.type_personne === 'morale'"><label class="label">RCS <span class="font-normal text-slate-400">(société étrangère)</span></label><input class="input font-mono" placeholder="834 651 820 RCS Paris" :name="`associes[${i}][rcs]`" x-model="a.rcs"></div>
+                        <div x-show="a.type_personne !== 'morale' && ! etr(a.nationalite)"><label class="label">CIN</label><input class="input" :name="`associes[${i}][cin]`" x-model="a.cin"></div>
+                        <div x-show="a.type_personne !== 'morale' && ! etr(a.nationalite)"><label class="label">CIN délivrée le</label><input type="date" class="input" :name="`associes[${i}][cin_date]`" x-model="a.cin_date"></div>
+                        <div x-show="a.type_personne !== 'morale' && ! etr(a.nationalite)"><label class="label">CIN délivrée à</label><input class="input" :name="`associes[${i}][cin_lieu]`" x-model="a.cin_lieu"></div>
+                        <div x-show="a.type_personne !== 'morale' && ! tun(a.nationalite)"><label class="label">Passeport</label><input class="input" :name="`associes[${i}][passeport]`" x-model="a.passeport"></div>
+                        <div x-show="a.type_personne !== 'morale' && ! tun(a.nationalite)"><label class="label">Passeport délivré le</label><input type="date" class="input" :name="`associes[${i}][passeport_date]`" x-model="a.passeport_date"></div>
+                        <div x-show="a.type_personne !== 'morale' && ! tun(a.nationalite)"><label class="label">Passeport valable jusqu’au</label><input type="date" class="input" :name="`associes[${i}][passeport_validite]`" x-model="a.passeport_validite"></div>
+                        <div x-show="a.type_personne !== 'morale' && ! tun(a.nationalite)"><label class="label">Carte de séjour (le cas échéant)</label><input class="input" :name="`associes[${i}][carte_sejour]`" x-model="a.carte_sejour"></div>
+                        <div x-show="a.type_personne !== 'morale'"><label class="label">Date de naissance</label><input type="date" class="input" :name="`associes[${i}][naissance_date]`" x-model="a.naissance_date"></div>
+                        <div x-show="a.type_personne !== 'morale'"><label class="label">Lieu de naissance</label><input class="input" :name="`associes[${i}][naissance_lieu]`" x-model="a.naissance_lieu"></div>
+                        <div class="md:col-span-2"><label class="label" x-text="a.type_personne === 'morale' ? 'Siège social' : 'Adresse'">Adresse</label><input class="input" :name="`associes[${i}][adresse]`" x-model="a.adresse"></div>
                         <div><label class="label">Parts (de … à …)</label><div class="flex gap-2"><input type="number" class="input" placeholder="de" :name="`associes[${i}][parts_de]`" x-model="a.parts_de"><input type="number" class="input" placeholder="à" :name="`associes[${i}][parts_a]`" x-model="a.parts_a"></div></div>
                         <div><label class="label">Nombre de parts</label><input type="number" class="input" :name="`associes[${i}][parts]`" x-model="a.parts"></div>
-                        <div><label class="label">Apport</label><select class="input" :name="`associes[${i}][apport]`" x-model="a.apport"><option value="numeraire">En numéraire</option><option value="nature">En nature</option></select></div>
+                        <div><label class="label">Apport</label><select class="input" :name="`associes[${i}][apport]`" x-model="a.apport">@foreach(\App\Models\Client::APPORTS as $k => $l)<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></div>
+                        <div x-show="a.apport === 'mixte'"><label class="label">dont parts en nature</label><input type="number" min="1" class="input" :name="`associes[${i}][parts_nature]`" x-model="a.parts_nature">
+                            <p class="mt-1 text-xs text-slate-400" x-show="+a.parts_nature > 0 && +a.parts > 0" x-text="'Parts en numéraire : ' + Math.max(0, a.parts - a.parts_nature)"></p></div>
                         <div class="flex items-end justify-end"><button type="button" class="btn-ghost btn-sm !text-rose-600" @click="associes.splice(i, 1)"><x-icon name="trash" class="h-3.5 w-3.5"/> Retirer</button></div>
                     </div>
                 </template>
