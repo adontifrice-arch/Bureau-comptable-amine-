@@ -158,5 +158,59 @@
             </form>
         </x-modal>
     </div>
+
+    {{-- Modèles d'import Excel : colonnes de chaque tableau du dossier, choisis dans « Journal & écritures → Importer Excel » --}}
+    @php
+        $mi = \App\Models\ModeleImport::where('client_id', $client->id)->orderBy('type')->orderBy('nom')->get();
+        $jxImport = \App\Models\Ecriture::journaux($client->id);
+        $requisesImport = collect(\App\Services\ImportJournal::REQUISES)->map(fn ($g) => collect($g)->flatten()->all())->all();
+        $nouveauImport = ['id' => null, 'nom' => '', 'type' => 'achat', 'journal' => '', 'ligne_entete' => 1, 'par_entete' => '0', 'colonnes' => (object) []];
+    @endphp
+    <div class="card self-start" x-data="{ mi: @js($nouveauImport), champs: @js(\App\Services\ImportJournal::CHAMPS), requises: @js($requisesImport) }"
+         @mi-edit.window="mi = Object.assign(@js($nouveauImport), $event.detail); mi.colonnes = Object.assign({}, mi.colonnes || {})">
+        <div class="card-h"><h2 class="card-t">Modèles d’import Excel</h2>
+            <button class="btn-secondary btn-sm" @click="$dispatch('mi-edit', {}); $dispatch('open-modal', 'modele-import')">+ Modèle d’import</button>
+        </div>
+        <p class="px-5 pt-3 text-xs text-slate-500">Pour un tableau Excel qui revient chaque mois (état de caisse, journal des ventes d’un logiciel, état de paie…), indiquez une fois la ligne d’en-tête et la colonne de chaque donnée ; choisissez ensuite le modèle dans « Journal & écritures → Importer Excel ». Sans modèle, l’en-tête est reconnu automatiquement.</p>
+        @forelse($mi as $mo)
+            <div class="flex items-center gap-3 border-b border-slate-100 px-5 py-2.5 text-sm last:border-0 dark:border-slate-800">
+                <div class="min-w-0 flex-1"><div class="font-medium">{{ $mo->nom }}</div>
+                    <div class="text-xs text-slate-500">{{ \App\Services\ImportJournal::TYPES[$mo->type] ?? $mo->type }}{{ $mo->journal ? ' · journal '.$mo->journal : '' }} · {{ $mo->ligne_entete ? 'en-tête ligne '.$mo->ligne_entete : 'sans en-tête' }}
+                        · @foreach($mo->colonnesDefinies() as $k => $v){{ $loop->first ? '' : ', ' }}{{ \App\Services\ImportJournal::CHAMPS[$mo->type][$k] ?? $k }} <span class="font-mono">{{ $mo->par_entete ? '« '.$v.' »' : $v }}</span>@endforeach</div></div>
+                <button class="btn-icon" title="Modifier" @click="$dispatch('mi-edit', @js(['id' => $mo->id, 'nom' => $mo->nom, 'type' => $mo->type, 'journal' => (string) $mo->journal, 'ligne_entete' => $mo->ligne_entete, 'par_entete' => $mo->par_entete ? '1' : '0', 'colonnes' => (object) $mo->colonnesDefinies()])); $dispatch('open-modal', 'modele-import')"><x-icon name="edit" class="h-4 w-4"/></button>
+                <x-confirm-delete :action="route('compta.modeles-import.destroy', $mo)" message="Supprimer ce modèle d’import ?"/>
+            </div>
+        @empty
+            <x-empty icon="upload" title="Aucun modèle d’import">L’import Excel reconnaît l’en-tête automatiquement ; créez un modèle quand les colonnes d’un tableau ne sont pas reconnues.</x-empty>
+        @endforelse
+
+        <x-modal name="modele-import" title="Modèle d’import Excel" size="max-w-2xl">
+            <form method="POST" :action="mi.id ? '{{ url('comptabilite/modeles-import') }}/' + mi.id : '{{ route('compta.modeles-import.store') }}'" class="grid gap-3 md:grid-cols-2">@csrf
+                <template x-if="mi.id"><input type="hidden" name="_method" value="PUT"></template>
+                <div><label class="label" for="mi-nom">Nom du modèle *</label><input id="mi-nom" name="nom" class="input" x-model="mi.nom" required maxlength="100" placeholder="ex. Ventes du logiciel de caisse"></div>
+                <div><label class="label" for="mi-type">Tableau *</label><select id="mi-type" name="type" class="input" x-model="mi.type">@foreach(\App\Services\ImportJournal::TYPES as $k => $l)<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></div>
+                <div><label class="label" for="mi-j">Journal proposé</label><select id="mi-j" name="journal" class="input" x-model="mi.journal"><option value="">— au choix lors de l’import —</option>@foreach($jxImport as $k => $l)<option value="{{ $k }}">{{ $k }} — {{ $l }}</option>@endforeach</select></div>
+                <div><label class="label" for="mi-l">Ligne de l’en-tête *</label><input id="mi-l" type="number" min="0" max="100" name="ligne_entete" class="input" x-model.number="mi.ligne_entete" required>
+                    <p class="mt-1 text-xs text-slate-400">Les données commencent à la ligne suivante ; 0 si le tableau n’a pas d’en-tête.</p></div>
+                <div class="md:col-span-2"><label class="label" for="mi-p">Repérer les colonnes par</label>
+                    <select id="mi-p" name="par_entete" class="input" x-model="mi.par_entete"><option value="0">Leur lettre dans Excel (A, B, C…)</option><option value="1">Le texte de leur en-tête (ex. « Montant HT »)</option></select></div>
+                <div class="md:col-span-2">
+                    <div class="label">Colonnes <span class="font-normal text-slate-400">— * indispensable ; laissez vide une donnée absente du tableau</span></div>
+                    <div class="grid gap-2 sm:grid-cols-2">
+                        <template x-for="[cle, lib] in Object.entries(champs[mi.type] || {})" :key="mi.type + cle">
+                            <div class="flex items-center gap-2">
+                                <label class="w-40 shrink-0 text-sm" :for="'mi-c-' + cle"><span x-text="lib"></span><span x-show="requises[mi.type].includes(cle)" class="text-rose-500"> *</span></label>
+                                <input class="input" :class="mi.par_entete === '1' ? '' : 'w-20 font-mono uppercase'" :id="'mi-c-' + cle" :name="`colonnes[${cle}]`" x-model="mi.colonnes[cle]"
+                                       :maxlength="mi.par_entete === '1' ? 100 : 3" :placeholder="mi.par_entete === '1' ? lib : '—'" autocomplete="off">
+                            </div>
+                        </template>
+                    </div>
+                    <p class="mt-2 text-xs text-slate-500" x-show="mi.type === 'achat' || mi.type === 'vente'">HT ou TTC suffit : l’autre montant est calculé. Sans colonne de compte, les comptes du paramétrage ci-contre sont appliqués.</p>
+                    <p class="mt-2 text-xs text-slate-500" x-show="mi.type === 'caisse'">Recette et Dépense, ou une seule colonne Montant (positive pour une recette, négative pour une dépense).</p>
+                </div>
+                <div class="flex justify-end md:col-span-2"><button class="btn-primary">Enregistrer le modèle</button></div>
+            </form>
+        </x-modal>
+    </div>
     </div>
 </div>

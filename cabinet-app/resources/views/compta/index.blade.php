@@ -158,6 +158,7 @@
         @if($valideur)
         @php
             $typesJ = collect($journaux)->map(fn ($_, $k) => \App\Services\ImportJournal::typeDuJournal((string) $k))->all();
+            $modelesImport = \App\Models\ModeleImport::where('client_id', $client->id)->orderBy('nom')->get(['id', 'nom', 'type', 'journal'])->keyBy('id');
             $jImport = old('journal', request('journal') && isset($journaux[request('journal')]) ? request('journal') : 'ACH');
             $aides = [
                 'achat' => 'Une facture par ligne : Date, N° facture, Fournisseur, Compte (charge), HT, TVA, Timbre, TTC ; « Compte fournisseur » facultatif (sinon '.(\App\Services\Saisie::achat($client->id)['compte_tiers'] ?: '401').'). Écriture : charge et TVA déductible (4366) au débit, fournisseur au crédit.',
@@ -169,13 +170,21 @@
         @endphp
         <x-modal name="import-excel" title="Importer un tableau Excel dans un journal" size="max-w-2xl">
             <form method="POST" action="{{ route('compta.import-excel') }}" enctype="multipart/form-data" class="space-y-4"
-                  x-data="{ j: @js((string) $jImport), types: @js($typesJ), t: @js(old('type', $typesJ[$jImport] ?? 'libre')), aides: @js($aides), envoi: false, modele: @js(url('comptabilite/import-excel/modele')) }"
+                  x-data="{ j: @js((string) $jImport), types: @js($typesJ), t: @js(old('type', $typesJ[$jImport] ?? 'libre')), aides: @js($aides), envoi: false, modele: @js(url('comptabilite/import-excel/modele')),
+                           mis: @js($modelesImport), mi: @js((string) old('modele', '')),
+                           choisir() { const m = this.mis[this.mi]; if (! m) return; this.t = m.type; if (m.journal) this.j = m.journal } }"
+                  x-init="choisir()"
                   @submit="envoi = true">@csrf
                 <div class="grid gap-4 md:grid-cols-2">
+                    @if($modelesImport->isNotEmpty())
+                    <div class="md:col-span-2"><label class="label" for="ix-m">Modèle d’import</label>
+                        <select id="ix-m" name="modele" class="input" x-model="mi" @change="choisir()"><option value="">Reconnaissance automatique de l’en-tête</option>@foreach($modelesImport as $mo)<option value="{{ $mo->id }}">{{ $mo->nom }} — {{ \App\Services\ImportJournal::TYPES[$mo->type] ?? $mo->type }}</option>@endforeach</select>
+                        <p class="mt-1 text-xs text-slate-500">Les modèles se définissent dans Comptabilité → <a href="{{ $u('param') }}" class="text-brand-600 hover:underline">Paramétrage</a>.</p></div>
+                    @endif
                     <div><label class="label" for="ix-j">Journal *</label>
                         <select id="ix-j" name="journal" class="input" x-model="j" @change="t = types[j] || 'libre'" required>@foreach($journaux as $k => $l)<option value="{{ $k }}">{{ $k }} — {{ $l }}</option>@endforeach</select></div>
                     <div><label class="label" for="ix-t">Tableau *</label>
-                        <select id="ix-t" name="type" class="input" x-model="t" required>@foreach(\App\Services\ImportJournal::TYPES as $k => $l)<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></div>
+                        <select id="ix-t" name="type" class="input" x-model="t" :disabled="!! mis[mi]" required>@foreach(\App\Services\ImportJournal::TYPES as $k => $l)<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></div>
                     <div><label class="label" for="ix-d">Date de l’écriture <span x-show="t === 'paie'">*</span></label>
                         <input id="ix-d" type="date" name="date" value="{{ old('date') }}" class="input" :required="t === 'paie'">
                         <p class="mt-1 text-xs text-slate-500" x-text="t === 'paie' ? 'Fin du mois de paie, si le tableau n’a pas de colonne Date.' : 'Facultative : appliquée aux lignes sans date.'"></p></div>
@@ -187,7 +196,8 @@
                     <a :href="modele + '/' + t" class="mt-2 inline-flex items-center gap-1 font-medium text-brand-600 hover:underline"><x-icon name="download" class="h-3.5 w-3.5"/> Télécharger le modèle de ce tableau</a>
                 </div>
                 <ul class="list-disc space-y-1 pl-5 text-xs text-slate-500">
-                    <li>L’en-tête du tableau est reconnu automatiquement (ordre des colonnes libre) ; les lignes de total sont ignorées.</li>
+                    <li x-show="! mis[mi]">L’en-tête du tableau est reconnu automatiquement (ordre des colonnes libre) ; les lignes de total sont ignorées.</li>
+                    <li x-show="!! mis[mi]">Les colonnes sont lues selon le modèle choisi ; les lignes vides et de total sont ignorées.</li>
                     <li>Tout le fichier est contrôlé avant l’enregistrement : à la moindre erreur (compte absent du plan, pièce déséquilibrée, date invalide), rien n’est comptabilisé.</li>
                     <li>Les écritures importées forment un lot (Journal par lot) et peuvent être supprimées une à une.</li>
                 </ul>

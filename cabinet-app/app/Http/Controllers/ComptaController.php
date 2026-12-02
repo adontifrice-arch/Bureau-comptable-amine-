@@ -90,25 +90,34 @@ class ComptaController extends Controller
             } elseif ($data['vueGl'] === 'auxiliaire') {
                 $data['GLA'] = \App\Services\GrandLivre::auxiliaire($client->id, $annee, $data['section'], $cpt);
             } elseif ($data['vueGl'] === 'general') {
-                // Compte exact (double-clic sur une ligne de la balance) ou racine (« 6 », « 401 »…) ; lignes lettrées ou non
-                $data['exact'] = $r->boolean('exact');
+                // Plage « du compte … au compte … » (vide : tous les comptes) ; une borne vaut aussi pour ses sous-comptes (401 → 401001).
+                // « compte » : compte exact (double-clic sur une ligne de la balance, lettrage) ou racine (« 6 », « 401 »).
+                $data['exact'] = $exact = $cpt !== null && $cpt !== '' && $r->boolean('exact');
+                $net = fn ($v) => preg_replace('/\s+/', '', (string) $v);
+                [$du, $au] = $cpt !== null && $cpt !== '' ? [$net($cpt), $net($cpt)] : [$net($r->input('du')), $net($r->input('au'))];
+                if ($du !== '' && $au !== '' && strcmp($du, $au) > 0 && ! str_starts_with($du, $au)) [$du, $au] = [$au, $du];
+                $data['du'] = $du; $data['au'] = $au;
+                $dansPlage = fn (string $c) => $exact ? $c === $du
+                    : ($du === '' || strcmp($c, $du) >= 0 || str_starts_with($c, $du)) && ($au === '' || strcmp($c, $au) <= 0 || str_starts_with($c, $au));
                 $data['filtreLettrage'] = in_array($r->input('lettrage'), ['non', 'oui'], true) ? $r->input('lettrage') : 'tous';
-                $data['mouvements'] = $cpt ? DB::table('ecriture_lignes')->join('ecritures', 'ecritures.id', '=', 'ecriture_lignes.ecriture_id')
+                $col = 'ecriture_lignes.compte';
+                $mvt = DB::table('ecriture_lignes')->join('ecritures', 'ecritures.id', '=', 'ecriture_lignes.ecriture_id')
                     ->whereNull('ecritures.deleted_at')->where('ecritures.client_id', $client->id)->whereYear('ecritures.date', $annee)
-                    ->when($data['exact'], fn ($q) => $q->where('ecriture_lignes.compte', $cpt), fn ($q) => $q->where('ecriture_lignes.compte', 'like', $cpt.'%'))
+                    ->when($exact, fn ($q) => $q->where($col, $du))
+                    ->when(! $exact && $du !== '', fn ($q) => $q->where(fn ($w) => $w->where($col, '>=', $du)->orWhere($col, 'like', $du.'%')))
+                    ->when(! $exact && $au !== '', fn ($q) => $q->where(fn ($w) => $w->where($col, '<=', $au)->orWhere($col, 'like', $au.'%')))
                     ->when($data['filtreLettrage'] === 'non', fn ($q) => $q->whereNull('ecriture_lignes.lettre'))
                     ->when($data['filtreLettrage'] === 'oui', fn ($q) => $q->whereNotNull('ecriture_lignes.lettre'))
                     ->orderBy('ecritures.date')->orderBy('ecritures.id')
-                    ->select('ecriture_lignes.id', 'ecritures.id as ecriture_id', 'ecritures.date', 'ecritures.journal', 'ecritures.libelle', 'ecriture_lignes.compte', 'debit', 'credit', 'ecriture_lignes.lettre')->get() : collect();
+                    ->select('ecriture_lignes.id', 'ecritures.id as ecriture_id', 'ecritures.date', 'ecritures.journal', 'ecritures.libelle', 'ecriture_lignes.compte', 'debit', 'credit', 'ecriture_lignes.lettre')->get();
                 // À-nouveaux : solde d'ouverture au 01/01 de chaque compte affiché (reprise de la balance N-1, écritures des exercices
-                // antérieurs ; résultat antérieur au 121, comme la balance), en tête du grand livre (vue « Toutes les lignes »).
-                if ($cpt && $data['filtreLettrage'] === 'tous') {
-                    $an = collect(Compta::balance($client->id, $annee))
-                        ->filter(fn ($b) => ($data['exact'] ? $b['compte'] === (string) $cpt : str_starts_with($b['compte'], (string) $cpt)) && ($b['rd'] > 0 || $b['rc'] > 0))
-                        ->map(fn ($b) => (object) ['id' => null, 'ecriture_id' => null, 'date' => $annee.'-01-01', 'journal' => 'AN', 'an' => true,
-                            'libelle' => 'À-nouveaux — solde d’ouverture au 01/01/'.$annee, 'compte' => $b['compte'], 'debit' => $b['rd'], 'credit' => $b['rc'], 'lettre' => null]);
-                    $data['mouvements'] = $an->values()->concat($data['mouvements']);
-                }
+                // antérieurs ; résultat antérieur au 121, comme la balance), en tête de chaque compte (vue « Toutes les lignes »).
+                $an = $data['filtreLettrage'] !== 'tous' ? collect() : collect(Compta::balance($client->id, $annee))
+                    ->filter(fn ($b) => $dansPlage((string) $b['compte']) && ($b['rd'] > 0 || $b['rc'] > 0))
+                    ->map(fn ($b) => (object) ['id' => null, 'ecriture_id' => null, 'date' => $annee.'-01-01', 'journal' => 'AN', 'an' => true,
+                        'libelle' => 'À-nouveaux — solde d’ouverture au 01/01/'.$annee, 'compte' => (string) $b['compte'], 'debit' => $b['rd'], 'credit' => $b['rc'], 'lettre' => null]);
+                // Par compte : à-nouveaux puis mouvements dans l'ordre des dates
+                $data['mouvements'] = $an->values()->concat($mvt)->sortBy(fn ($m) => (string) $m->compte." ".(($m->an ?? false) ? 0 : 1), SORT_STRING)->values();   // ordre du plan : 401 < 4011 < 532
             }
         } elseif ($tab === 'corb') {
             // Pièces supprimées : écritures restaurables

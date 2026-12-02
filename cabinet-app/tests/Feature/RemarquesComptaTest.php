@@ -55,6 +55,27 @@ class RemarquesComptaTest extends TestCase
         $this->get(route('compta.index', ['tab' => 'gl', 'annee' => 2026, 'compte' => '532', 'lettrage' => 'oui']))->assertDontSee('solde d’ouverture au 01/01/2026');
     }
 
+    public function test_grand_livre_de_tous_les_comptes_ou_d_une_plage(): void
+    {
+        Compta::passer($this->client->id, '2026-01-05', 'ACH', 'Facture STEG', [
+            ['compte' => '6061', 'debit' => 100, 'credit' => 0], ['compte' => '4366', 'debit' => 19, 'credit' => 0], ['compte' => '401001', 'debit' => 0, 'credit' => 119]]);
+        Compta::passer($this->client->id, '2026-02-10', 'BQ', 'Règlement STEG', [
+            ['compte' => '401001', 'debit' => 119, 'credit' => 0], ['compte' => '532', 'debit' => 0, 'credit' => 119]]);
+        $comptes = fn ($p) => $this->get(route('compta.index', ['tab' => 'gl', 'annee' => 2026] + $p))->assertOk()->viewData('mouvements')->pluck('compte')->map(fn ($c) => (string) $c)->unique()->values()->all();
+
+        // Par défaut : tout le grand livre, dans l'ordre du plan
+        $this->assertSame(['401001', '4366', '532', '6061'], $comptes([]));
+        $this->get(route('compta.index', ['tab' => 'gl', 'annee' => 2026]))->assertSee('Tous les comptes')->assertSee('Total 401001')->assertSee('Total général · 4 compte(s)');
+        // Du compte … au compte … (bornes comprenant leurs sous-comptes)
+        $this->assertSame(['401001', '4366'], $comptes(['du' => '401', 'au' => '4366']));
+        $this->assertSame(['532', '6061'], $comptes(['du' => '5']));
+        $this->assertSame(['401001', '4366', '532'], $comptes(['au' => '532']));
+        $this->assertSame(['401001', '4366'], $comptes(['du' => '4366', 'au' => '401']));   // bornes inversées
+        $this->assertSame(['401001'], $comptes(['du' => '401', 'au' => '401']));
+        // Solde du compte 401001 : facture puis règlement, soldé
+        $this->get(route('compta.index', ['tab' => 'gl', 'annee' => 2026, 'du' => '401', 'au' => '401']))->assertSee('Du compte', false)->assertSee('Compte 401 seul, pour le lettrer');
+    }
+
     public function test_import_du_releve_dans_un_journal_de_banque_et_un_mois(): void
     {
         $this->post(route('compta.journaux'), ['code' => 'BQ2', 'libelle' => 'Banque BIAT', 'compte' => '5322'])->assertSessionHas('ok');
@@ -147,6 +168,47 @@ class RemarquesComptaTest extends TestCase
         $this->assertSame(0, Ecriture::count());
 
         $this->get(route('compta.import-excel.modele', 'achat'))->assertOk()->assertSee('Fournisseur');
+    }
+
+    public function test_modeles_d_import_excel_du_parametrage(): void
+    {
+        // Colonnes repérées par leur lettre, en-tête ligne 3 (titre au-dessus), colonnes non reconnues automatiquement
+        $this->post(route('compta.modeles-import.store'), ['nom' => 'Ventes logiciel', 'type' => 'vente', 'journal' => 'VTE', 'ligne_entete' => 3, 'par_entete' => '0',
+            'colonnes' => ['date' => 'b', 'reference' => 'A', 'tiers' => 'C', 'ht' => 'E', 'tva' => 'F', 'ttc' => 'G']])->assertSessionHas('ok');
+        $m = \App\Models\ModeleImport::firstOrFail();
+        $this->assertSame(['date' => 'B', 'reference' => 'A', 'tiers' => 'C', 'ht' => 'E', 'tva' => 'F', 'ttc' => 'G'], $m->colonnes);
+
+        $f = $this->csv('ventes.csv', "Export caisse\n\nPièce;Jour;Acheteur;Divers;Base;Taxe;Somme\nV1;12/01/2026;Alpha;x;100;19;119\nV2;13/01/2026;Beta;;200;38;238\n");
+        $this->post(route('compta.import-excel'), ['journal' => 'VTE', 'type' => 'libre', 'fichier' => $f])->assertSessionHas('err');   // sans modèle : en-tête non reconnu
+        $this->post(route('compta.import-excel'), ['journal' => 'VTE', 'modele' => $m->id, 'fichier' => $f])->assertSessionHas('ok');
+        $e = Ecriture::where('journal', 'VTE')->where('reference', 'V2')->firstOrFail();
+        $this->assertSame('2026-01-13', $e->date->format('Y-m-d'));
+        $this->assertSame(238.0, (float) $e->lignes->firstWhere('compte', '411')->debit);
+        $this->assertSame(2, Ecriture::where('journal', 'VTE')->count());
+
+        // Colonnes repérées par le texte de l'en-tête
+        $this->post(route('compta.modeles-import.store'), ['nom' => 'Caisse', 'type' => 'caisse', 'ligne_entete' => 1, 'par_entete' => '1',
+            'colonnes' => ['date' => 'Jour', 'compte' => 'Imput.', 'montant' => 'Mouvement']])->assertSessionHas('ok');
+        $c = \App\Models\ModeleImport::where('nom', 'Caisse')->firstOrFail();
+        $f = $this->csv('caisse.csv', "Jour;Imput.;Mouvement\n03/01/2026;58;500\n04/01/2026;6064;-45,5\n");
+        $this->post(route('compta.import-excel'), ['journal' => 'CAI', 'modele' => $c->id, 'fichier' => $f])->assertSessionHas('ok');
+        $this->assertSame(2, Ecriture::where('journal', 'CAI')->count());
+        $f = $this->csv('caisse.csv', "Date;Compte;Montant\n03/01/2026;58;500\n");
+        $this->post(route('compta.import-excel'), ['journal' => 'CAI', 'modele' => $c->id, 'fichier' => $f])->assertSessionHas('err', fn ($e) => str_contains($e, 'introuvable'));
+
+        // Contrôles : colonne indispensable, lettre invalide
+        $this->post(route('compta.modeles-import.store'), ['nom' => 'X', 'type' => 'libre', 'ligne_entete' => 1, 'colonnes' => ['date' => 'A', 'compte' => 'B']])->assertSessionHasErrors('colonnes');
+        $this->post(route('compta.modeles-import.store'), ['nom' => 'X', 'type' => 'libre', 'ligne_entete' => 1, 'colonnes' => ['date' => 'A1', 'compte' => 'B', 'debit' => 'C']])->assertSessionHasErrors('colonnes.date');
+
+        // Paramétrage : la carte liste les modèles ; un autre dossier n'y a pas accès
+        $this->get(route('compta.index', ['tab' => 'param']))->assertOk()->assertSee('Modèles d’import Excel')->assertSee('Ventes logiciel');
+        $autre = Client::factory()->create();
+        session(['dossier' => $autre->id]);
+        $this->delete(route('compta.modeles-import.destroy', $m))->assertNotFound();
+        $this->post(route('compta.import-excel'), ['journal' => 'VTE', 'modele' => $m->id, 'fichier' => $this->csv('v.csv', "a\n")])->assertSessionHas('err', fn ($e) => str_contains($e, 'introuvable'));
+        session(['dossier' => $this->client->id]);
+        $this->delete(route('compta.modeles-import.destroy', $m))->assertSessionHas('ok');
+        $this->assertSame(1, \App\Models\ModeleImport::count());
     }
 
     public function test_import_du_plan_comptable_du_dossier(): void
