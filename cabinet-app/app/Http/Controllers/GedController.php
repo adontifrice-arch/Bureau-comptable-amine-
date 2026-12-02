@@ -41,15 +41,17 @@ class GedController extends Controller
             ['lots.*.categorie' => 'catégorie', 'lots.*.fichiers' => 'fichiers', 'lots.*.fichiers.*' => 'fichier'])->validate();
         // Partage avec le client : seulement pour un document de dossier client (pas un document interne au cabinet)
         $partager = $r->boolean('partager') && ! empty($d['client_id']);
+        $whatsapp = $r->boolean('whatsapp') && ! empty($d['client_id']);            // reçu du client par WhatsApp
         $docs = collect();
         foreach ($d['lots'] as $lot) {
             foreach ($lot['fichiers'] as $f) {
                 $docs->push(Document::create(['client_id' => $d['client_id'] ?: null, 'categorie' => $lot['categorie'], 'description' => ($lot['description'] ?? null) ?: ($d['description'] ?? null),
                     'date' => $d['date'] ?? now(), 'nom' => $f->getClientOriginalName(), 'chemin' => $f->store('ged/'.\App\Support\CabinetCourant::exiger().'/'.($d['client_id'] ?: 'cabinet')),
-                    'taille' => $f->getSize(), 'mime' => $f->getMimeType(), 'user_id' => auth()->id(), 'partage' => $partager, 'partage_at' => $partager ? now() : null]));
+                    'taille' => $f->getSize(), 'mime' => $f->getMimeType(), 'user_id' => auth()->id(), 'partage' => $partager, 'partage_at' => $partager ? now() : null]
+                    + ($whatsapp ? ['origine' => 'whatsapp'] : [])));
             }
         }
-        $this->log($docs->count().' document(s) ajouté(s) en GED ('.collect($d['lots'])->pluck('categorie')->unique()->implode(', ').')'.($partager ? ' et partagé(s) avec le client' : ''), $d['client_id'] ?: null);
+        $this->log($docs->count().' document(s) '.($whatsapp ? 'reçu(s) par WhatsApp et classé(s)' : 'ajouté(s)').' en GED ('.collect($d['lots'])->pluck('categorie')->unique()->implode(', ').')'.($partager ? ' et partagé(s) avec le client' : ''), $d['client_id'] ?: null);
         if ($partager) \App\Services\EspaceClientAvis::documentsPartages(Client::find($d['client_id']), $docs);
         return back()->with('ok', $docs->count().' document(s) classé(s)'.($partager ? ' et partagé(s) avec le client' : '').'.');
     }

@@ -39,6 +39,7 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
 
     // ---------- Clients ----------
     Route::resource('clients', C\ClientController::class);
+    Route::get('clients/{client}/whatsapp', [C\ClientController::class, 'whatsapp'])->name('clients.whatsapp');
     Route::get('clients/{client}/liste-associes', [C\ClientController::class, 'listeAssocies'])->name('clients.liste-associes');
     Route::post('clients/{client}/liste-associes', [C\ClientController::class, 'listeAssociesGed'])->name('clients.liste-associes.ged');
     Route::post('clients/{client}/exigences', [C\ClientController::class, 'exigenceStore'])->name('clients.exigences.store');

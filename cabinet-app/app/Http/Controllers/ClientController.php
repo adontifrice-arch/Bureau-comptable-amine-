@@ -93,6 +93,22 @@ class ClientController extends Controller
 
     private const GENERE_FICHE = 'Générée d’après la fiche client';
 
+    /**
+     * WhatsApp : ouvre la conversation du client (wa.me) avec un message prêt ; avec « document », le message cite le document
+     * (téléchargé en même temps par la page, à joindre dans WhatsApp) et l'envoi est tracé.
+     */
+    public function whatsapp(Request $r, Client $client)
+    {
+        $doc = $r->filled('document') ? $client->documents()->findOrFail((int) $r->input('document')) : null;
+        $message = $doc
+            ? 'Bonjour, veuillez trouver ci-joint le document « '.$doc->nom.' » ('.$doc->categorie.'). Cordialement, '.(\App\Models\Setting::cabinet()['nom'] ?? 'le cabinet').'.'
+            : 'Bonjour,';
+        $lien = $client->whatsappLien($message);
+        if (! $lien) return back()->with('err', 'Ajoutez le numéro WhatsApp du client dans sa fiche (Modifier → Identification).');
+        $this->log($doc ? 'Document « '.$doc->nom.' » envoyé par WhatsApp' : 'Conversation WhatsApp ouverte', $client->id);
+        return redirect()->away($lien);
+    }
+
     public function edit(Client $client)
     {
         return view('clients.form', ['client' => $client, 'associes' => $client->associes->map(fn ($a) => $a->only(Associe::CHAMPS))->map(fn ($a) => array_map(fn ($v) => $v instanceof \DateTimeInterface ? $v->format('Y-m-d') : $v, $a))->values()]);

@@ -16,6 +16,7 @@
             <a href="{{ route('echeances.calendrier', $client) }}" class="btn-secondary"><x-icon name="calendar" class="h-4 w-4"/> Calendrier</a>
             @unless($client->estPhysique())<a href="{{ route('actes.create', $client) }}" class="btn-secondary"><x-icon name="file-text" class="h-4 w-4"/> Rédiger statuts / PV</a>@endunless
             <a href="{{ route('factures.create', ['client' => $client->id]) }}" class="btn-secondary"><x-icon name="invoice" class="h-4 w-4"/> Facturer</a>
+            @if($client->whatsappNumero())<a href="{{ route('clients.whatsapp', $client) }}" target="_blank" rel="noopener" class="btn-secondary" title="Ouvrir la conversation WhatsApp du client ({{ $client->whatsapp }})"><x-icon name="message" class="h-4 w-4"/> WhatsApp</a>@endif
             <a href="{{ route('clients.edit', $client) }}" class="btn-primary"><x-icon name="edit" class="h-4 w-4"/> Modifier</a>
         </div>
     </div>
@@ -30,7 +31,7 @@
             $identite = ['Nationalité' => $client->gerant_nationalite, 'CIN' => trim($client->gerant_cin.($client->gerant_cin_date ? ' du '.dfr($client->gerant_cin_date) : '').($client->gerant_cin_lieu ? ' à '.$client->gerant_cin_lieu : '')), 'Passeport' => $client->gerant_passeport ? trim($client->gerant_passeport.($client->gerant_passeport_date ? ' du '.dfr($client->gerant_passeport_date) : '').($client->gerant_passeport_validite ? ', valable jusqu’au '.dfr($client->gerant_passeport_validite) : '')) : null, 'Carte de séjour' => $client->gerant_carte_sejour, 'Né(e) le' => $client->gerant_naissance_date ? dfr($client->gerant_naissance_date).($client->gerant_naissance_lieu ? ' à '.$client->gerant_naissance_lieu : '') : null, 'Adresse' => $client->gerant_adresse];
             $secondaires = collect($client->activites_secondaires ?? [])->values()->mapWithKeys(fn ($x, $i) => ['Activité secondaire '.($i + 1) => $x])->all();
             $blocs = $pp ? [
-                $bloc('Identification', ['Activité' => $client->activite] + $secondaires + ['Dénomination commerciale' => $client->denomination_commerciale, 'Résidence' => ['residente' => 'Résident(e)', 'non_residente' => 'Non résident(e)'][$client->residence] ?? null, 'Régime d’exportation' => ['non' => 'Non exportateur', 'totale' => 'Totalement exportateur', 'partielle' => 'Partiellement exportateur'][$client->regime_export] ?? null, 'Matricule fiscal' => $client->matricule_fiscal, 'Matricule CNSS' => $client->matricule_cnss, 'Matricule indépendant' => $client->matricule_independant, 'Adresse' => $client->adresse, 'Gouvernorat' => $client->gouvernorat, 'Téléphone' => $client->telephone, 'E-mail' => $client->email]),
+                $bloc('Identification', ['Activité' => $client->activite] + $secondaires + ['Dénomination commerciale' => $client->denomination_commerciale, 'Résidence' => ['residente' => 'Résident(e)', 'non_residente' => 'Non résident(e)'][$client->residence] ?? null, 'Régime d’exportation' => ['non' => 'Non exportateur', 'totale' => 'Totalement exportateur', 'partielle' => 'Partiellement exportateur'][$client->regime_export] ?? null, 'Matricule fiscal' => $client->matricule_fiscal, 'Matricule CNSS' => $client->matricule_cnss, 'Matricule indépendant' => $client->matricule_independant, 'Adresse' => $client->adresse, 'Gouvernorat' => $client->gouvernorat, 'Téléphone' => $client->telephone, 'WhatsApp' => $client->whatsapp, 'E-mail' => $client->email] + $client->infosLignes()),
                 $bloc('Mission & imposition', ['Mission' => $client->mission, 'Honoraires mensuels' => $client->honoraires_mensuels > 0 ? tnd($client->honoraires_mensuels) : null, 'Compte comptable' => $client->compte_comptable, 'Régime d’imposition' => \App\Models\Client::REGIMES_IMPOSITION[$client->regime_imposition] ?? null]
                     + collect($client->categories_revenus ?? [])->values()->mapWithKeys(fn ($k, $i) => [($i ? 'Catégorie '.($i + 1) : 'Catégorie de revenus') => \App\Models\Client::CATEGORIES_REVENUS[$k] ?? $k])->all()),
                 $bloc('Identité', $identite),
@@ -40,7 +41,7 @@
                     + ['Déduction pour enfants à charge' => $client->deductionEnfants() ? number_format($client->deductionEnfants(), 0, ',', ' ').' DT' : null,
                        'Parents à charge' => $client->parents_charge ? $client->parents_charge.' (déduction : 5 % du revenu net imposable, 450 DT au plus par parent)' : null]),
             ] : [
-                $bloc('Identification', ['Objet social' => $client->objet_social] + $secondaires + ['Dénomination commerciale' => $client->denomination_commerciale, 'Résidence' => ['residente' => 'Résidente', 'non_residente' => 'Non résidente'][$client->residence] ?? null, 'Régime d’exportation' => ['non' => 'Non exportatrice', 'totale' => 'Totalement exportatrice', 'partielle' => 'Partiellement exportatrice'][$client->regime_export] ?? null, 'Dépôt des déclarations' => \App\Models\Client::MODES_DEPOT[$client->mode_depot] ?? null, 'Matricule fiscal' => $client->matricule_fiscal, 'Matricule CNSS' => $client->matricule_cnss, 'Matricule indépendant' => $client->matricule_independant, 'Adresse' => $client->adresse, 'Gouvernorat' => $client->gouvernorat, 'Téléphone' => $client->telephone, 'E-mail' => $client->email]),
+                $bloc('Identification', ['Objet social' => $client->objet_social] + $secondaires + ['Dénomination commerciale' => $client->denomination_commerciale, 'Résidence' => ['residente' => 'Résidente', 'non_residente' => 'Non résidente'][$client->residence] ?? null, 'Régime d’exportation' => ['non' => 'Non exportatrice', 'totale' => 'Totalement exportatrice', 'partielle' => 'Partiellement exportatrice'][$client->regime_export] ?? null, 'Dépôt des déclarations' => \App\Models\Client::MODES_DEPOT[$client->mode_depot] ?? null, 'Matricule fiscal' => $client->matricule_fiscal, 'Matricule CNSS' => $client->matricule_cnss, 'Matricule indépendant' => $client->matricule_independant, 'Adresse' => $client->adresse, 'Gouvernorat' => $client->gouvernorat, 'Téléphone' => $client->telephone, 'WhatsApp' => $client->whatsapp, 'E-mail' => $client->email] + $client->infosLignes()),
                 $bloc('Mission & capital', ['Mission' => $client->mission, 'Honoraires mensuels' => $client->honoraires_mensuels > 0 ? tnd($client->honoraires_mensuels) : null, 'Compte comptable' => $client->compte_comptable, 'Capital' => $client->capital > 0 ? tnd($client->capital) : null, 'Nombre de parts' => $client->nb_parts, 'Valeur nominale' => $client->valeur_nominale ? tnd($client->valeur_nominale) : null]),
                 $bloc('Gérant', ['Nom' => trim((\App\Models\Client::CIVILITES[$client->gerant_civilite] ?? '').' '.$client->gerant_nom) ?: null, 'Nationalité' => $client->gerant_nationalite, 'CIN' => trim($client->gerant_cin.($client->gerant_cin_date ? ' du '.dfr($client->gerant_cin_date) : '').($client->gerant_cin_lieu ? ' à '.$client->gerant_cin_lieu : '')), 'Passeport' => $client->gerant_passeport ? trim($client->gerant_passeport.($client->gerant_passeport_date ? ' du '.dfr($client->gerant_passeport_date) : '').($client->gerant_passeport_validite ? ', valable jusqu’au '.dfr($client->gerant_passeport_validite) : '')) : null, 'Carte de séjour' => $client->gerant_carte_sejour, 'Né(e) le' => $client->gerant_naissance_date ? dfr($client->gerant_naissance_date).($client->gerant_naissance_lieu ? ' à '.$client->gerant_naissance_lieu : '') : null, 'Adresse' => $client->gerant_adresse, 'Nommé le' => $client->gerant_nomination_date ? dfr($client->gerant_nomination_date).($client->gerant_nomination_duree ? ' ('.$client->gerant_nomination_duree.')' : '') : null, 'Associé' => $client->gerant_associe === null ? null : ($client->gerant_associe ? 'Oui'.($client->gerant_parts ? ' — '.$client->gerant_parts.' parts' : '').($client->gerant_parts_de ? ' (n° '.$client->gerant_parts_de.' à '.$client->gerant_parts_a.')' : '').($client->gerant_apport ? ', apport '.\App\Services\Actes\Balises::libelleApport(['p' => $client->gerant_parts, 'ap' => $client->gerant_apport, 'pn' => $client->gerant_parts_nature]) : '') : 'Non')]),
             ];
@@ -164,17 +165,42 @@
                 <p class="border-t border-slate-100 px-5 py-3 text-xs text-slate-400 dark:border-slate-800">Une pièce conditionnelle devient requise quand la fiche l’indique (matricule CNSS employeur ou indépendant, déclaration d’investissement, régime d’export, société non résidente).</p>
             </div>
             <div class="card lg:col-span-2">
-                <div class="card-h"><h2 class="card-t">Documents du dossier</h2><a href="{{ route('ged.index', ['client' => $client->id]) }}" class="btn-primary btn-sm"><x-icon name="upload" class="h-3.5 w-3.5"/> Ajouter dans la GED</a></div>
+                <div class="card-h"><h2 class="card-t">Documents du dossier</h2>
+                    <div class="flex flex-wrap gap-2">
+                        @if($client->whatsappNumero())<button class="btn-secondary btn-sm" x-data @click="$dispatch('open-modal', 'recu-whatsapp')"><x-icon name="message" class="h-3.5 w-3.5"/> Classer un document reçu par WhatsApp</button>@endif
+                        <a href="{{ route('ged.index', ['client' => $client->id]) }}" class="btn-primary btn-sm"><x-icon name="upload" class="h-3.5 w-3.5"/> Ajouter dans la GED</a>
+                    </div></div>
+                @unless($client->whatsappNumero())<p class="border-b border-slate-100 px-5 py-2 text-xs text-slate-500 dark:border-slate-800">Pour envoyer et recevoir des documents par WhatsApp, ajoutez le numéro WhatsApp du client dans sa fiche (<a href="{{ route('clients.edit', $client) }}" class="text-brand-600 hover:underline">Modifier</a>).</p>@endunless
                 @forelse($documents as $doc)
                     <div class="flex items-center gap-3 border-b border-slate-100 px-5 py-3 text-sm last:border-0 dark:border-slate-800">
                         <x-icon name="file-text" class="h-5 w-5 text-brand-600"/>
                         <div class="min-w-0 flex-1"><div class="truncate font-medium">{{ $doc->nom }}
-                            @if($doc->envoiClient())<span class="badge-amber">Envoyé par le client</span>@elseif($doc->partage)<span class="badge-blue">Partagé</span>@endif</div>
+                            @if($doc->envoiClient())<span class="badge-amber">Envoyé par le client</span>@elseif($doc->origine === 'whatsapp')<span class="badge-green">Reçu par WhatsApp</span>@elseif($doc->partage)<span class="badge-blue">Partagé</span>@endif</div>
                             <div class="text-xs text-slate-500">{{ $doc->categorie }} · {{ dfr($doc->date) }}</div></div>
-                        <a href="{{ route('ged.download', $doc) }}" class="btn-icon"><x-icon name="download" class="h-4 w-4"/></a>
+                        @if($client->whatsappNumero())
+                            {{-- Envoi par WhatsApp : le fichier est téléchargé, puis la conversation s'ouvre avec le message ; il reste à joindre le fichier --}}
+                            <a href="{{ route('clients.whatsapp', [$client, 'document' => $doc->id]) }}" target="_blank" rel="noopener" class="btn-icon text-emerald-600" title="Envoyer par WhatsApp (le fichier est téléchargé : joignez-le dans la conversation)"
+                               onclick="const a = document.createElement('a'); a.href = {{ \Illuminate\Support\Js::from(route('ged.download', $doc)) }}; a.download = ''; document.body.appendChild(a); a.click(); a.remove();"><x-icon name="message" class="h-4 w-4"/></a>
+                        @endif
+                        <a href="{{ route('ged.download', $doc) }}" class="btn-icon" title="Télécharger"><x-icon name="download" class="h-4 w-4"/></a>
                     </div>
                 @empty <x-empty icon="folder" title="Aucun document"/> @endforelse
             </div>
+            @if($client->whatsappNumero())
+                <x-modal name="recu-whatsapp" title="Classer un document reçu par WhatsApp">
+                    <form method="POST" action="{{ route('ged.store') }}" enctype="multipart/form-data" class="space-y-4">@csrf
+                        <input type="hidden" name="client_id" value="{{ $client->id }}"><input type="hidden" name="whatsapp" value="1">
+                        <p class="text-sm text-slate-600 dark:text-slate-300">Enregistrez d’abord le fichier reçu dans WhatsApp (Web ou Desktop : menu du fichier → Télécharger), puis choisissez-le ici : il est classé dans la GED du client avec la mention « Reçu par WhatsApp ».</p>
+                        <div class="grid gap-4 md:grid-cols-2">
+                            <div><label class="label" for="wa-cat">Catégorie *</label><select id="wa-cat" name="categorie" class="input" required>@foreach(config('cabinet.GC') as $g)<option>{{ $g }}</option>@endforeach</select></div>
+                            <div><label class="label" for="wa-date">Reçu le</label><input id="wa-date" type="date" name="date" value="{{ now()->format('Y-m-d') }}" class="input"></div>
+                            <div class="md:col-span-2"><label class="label" for="wa-f">Fichier(s) *</label><input id="wa-f" type="file" name="fichiers[]" multiple required class="input"></div>
+                            <div class="md:col-span-2"><label class="label" for="wa-desc">Description</label><input id="wa-desc" name="description" value="Reçu par WhatsApp ({{ $client->whatsapp }})" maxlength="1000" class="input"></div>
+                        </div>
+                        <div class="flex justify-end"><button class="btn-primary"><x-icon name="upload" class="h-4 w-4"/> Classer dans la GED</button></div>
+                    </form>
+                </x-modal>
+            @endif
         </div>
 
     @elseif($tab === 'actes')
