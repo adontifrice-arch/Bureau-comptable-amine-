@@ -63,7 +63,7 @@
     </div>
 
 @else
-    @php $plage = $du === '' && $au === '' ? 'Tous les comptes' : ($exact ? 'Compte '.$du.' seul' : ($du === $au ? 'Comptes commençant par '.$du : 'Du compte '.($du !== '' ? $du : 'premier').' au compte '.($au !== '' ? $au : 'dernier'))); @endphp
+    @php $pgl = \App\Services\GrandLivre::parametres(['du' => $du, 'au' => $au, 'exact' => $exact, 'lettrage' => $filtreLettrage], $annee); @endphp
     <form class="card mb-4 flex flex-wrap items-end gap-3 p-4"><input type="hidden" name="tab" value="gl"><input type="hidden" name="annee" value="{{ $annee }}">
         <div class="w-56"><label class="label" for="gl-du">Du compte</label><input id="gl-du" name="du" value="{{ $du }}" class="input font-mono" list="cpts2" placeholder="premier" autocomplete="off"></div>
         <div class="w-56"><label class="label" for="gl-au">Au compte</label><input id="gl-au" name="au" value="{{ $au }}" class="input font-mono" list="cpts2" placeholder="dernier" autocomplete="off"></div>
@@ -71,6 +71,12 @@
         <div><label class="label" for="gl-lt">Lignes</label><select id="gl-lt" name="lettrage" class="input"><option value="tous">Toutes</option><option value="non" @selected($filtreLettrage === 'non')>Non lettrées</option><option value="oui" @selected($filtreLettrage === 'oui')>Lettrées</option></select></div>
         <button class="btn-primary">Afficher</button>
         @if($du !== '' || $au !== '')<a href="{{ $u('gl', $filtreLettrage !== 'tous' ? ['lettrage' => $filtreLettrage] : []) }}" class="btn-secondary">Tous les comptes</a>@endif
+        <div class="ml-auto flex flex-wrap gap-2">
+            <a href="{{ route('compta.grand-livre-general', ['format' => 'imprimer'] + $pgl) }}" target="_blank" class="btn-secondary" title="Grand livre affiché, à imprimer"><x-icon name="printer" class="h-4 w-4"/> Imprimer</a>
+            <a href="{{ route('compta.grand-livre-general', ['format' => 'pdf'] + $pgl) }}" class="btn-secondary"><x-icon name="download" class="h-4 w-4"/> PDF</a>
+            <a href="{{ route('compta.grand-livre-general', ['format' => 'xlsx'] + $pgl) }}" class="btn-secondary"><x-icon name="download" class="h-4 w-4"/> Excel</a>
+            <a href="{{ route('compta.grand-livre-general', ['format' => 'docx'] + $pgl) }}" class="btn-secondary"><x-icon name="download" class="h-4 w-4"/> Word</a>
+        </div>
         <p class="w-full text-xs text-slate-500"><b>{{ $plage }}</b> · une borne comprend ses sous-comptes (401 → 401001) ; les deux bornes vides affichent tout le grand livre. Double-cliquez sur une ligne pour ouvrir l’écriture.
             @if($exact) <a href="{{ $u('gl', ['du' => $du, 'au' => $du]) }}" class="underline">Voir aussi ses sous-comptes</a>@elseif($du !== '' && $du === $au) <a href="{{ $u('gl', ['compte' => $du, 'exact' => 1]) }}" class="underline">Compte {{ $du }} seul, pour le lettrer</a>@endif</p>
     </form>

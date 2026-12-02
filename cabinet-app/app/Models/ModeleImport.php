@@ -16,7 +16,23 @@ class ModeleImport extends Model
 
     protected $table = 'modeles_import';
     protected $guarded = [];
-    protected $casts = ['colonnes' => 'array', 'ligne_entete' => 'integer', 'par_entete' => 'boolean'];
+    protected $casts = ['colonnes' => 'array', 'ventilation' => 'array', 'ligne_entete' => 'integer', 'par_entete' => 'boolean'];
+
+    /** Types pouvant ventiler leurs montants par colonne (HT 7 %, TVA 7 %, FODEC…). */
+    public const VENTILABLES = ['achat', 'vente'];
+
+    /**
+     * Colonnes ventilées d'un modèle d'achats ou de ventes : [{libelle, colonne, compte, sens}] ; chaque montant passe au
+     * compte indiqué (débit ou crédit), le compte du tiers reçoit le solde.
+     */
+    public function ventilation(): array
+    {
+        if (! in_array($this->type, self::VENTILABLES, true)) return [];
+        return array_values(array_filter(array_map(fn ($v) => [
+            'libelle' => trim((string) ($v['libelle'] ?? '')), 'colonne' => trim((string) ($v['colonne'] ?? '')),
+            'compte' => preg_replace('/\s+/', '', (string) ($v['compte'] ?? '')), 'sens' => ($v['sens'] ?? '') === 'credit' ? 'credit' : 'debit',
+        ], (array) $this->ventilation), fn ($v) => $v['colonne'] !== '' && $v['compte'] !== ''));
+    }
 
     /** Colonnes renseignées. */
     public function colonnesDefinies(): array

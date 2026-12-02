@@ -49,7 +49,7 @@ const echapper = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<
 
 const proposer = (input) => {
     fermer();
-    if (input.dataset.recherche) return;                       // recherche rapide du compte ouverte (saisie par pièce)
+    if (input.dataset.recherche || !window.PLAN) return;       // recherche rapide ouverte (saisie par pièce), ou page sans plan comptable
     const n = input.value.trim();
     if (!/^\d{1,10}$/.test(n) || existant(n)) return;          // compte existant, éventuellement complété par des zéros
     const par = parent(n);
@@ -117,7 +117,26 @@ document.addEventListener('change', (e) => { if (estCompte(e.target)) { afficher
 document.addEventListener('input', (e) => { if (estCompte(e.target)) { fermer(); afficherLibelle(e.target); } });
 document.addEventListener('focusin', (e) => { if (estCompte(e.target)) afficherLibelle(e.target); });
 document.addEventListener('mousedown', (e) => { if (panneau && !panneau.contains(e.target) && e.target !== panneau._input) fermer(); });
-// Le formulaire ne part pas pendant qu'un compte attend sa création
-document.addEventListener('submit', (e) => { if (panneau && e.target.contains(panneau._input)) { e.preventDefault(); panneau.querySelector('input')?.focus(); } }, true);
+/** Premier champ de compte du formulaire (visible, actif) dont le numéro n'est pas dans le plan comptable. */
+const compteAbsent = (form) => window.PLAN && [...(form?.elements || [])].find((i) => estCompte(i) && !i.disabled && i.offsetParent !== null
+    && /^\d{1,10}$/.test(i.value.trim()) && !existant(i.value.trim()));
+
+/**
+ * Un compte ne passe que s'il existe dans le plan comptable : à défaut, la fenêtre de création s'ouvre sur ce champ
+ * et le formulaire ne part pas. Renvoie true si tous les comptes existent (aussi pour les envois par script).
+ */
+window.verifierComptes = (form) => {
+    const i = compteAbsent(form);
+    if (!i) return true;
+    i.focus();
+    proposer(i);
+    return false;
+};
+
+// Le formulaire ne part pas pendant qu'un compte attend sa création, ni avec un compte absent du plan
+document.addEventListener('submit', (e) => {
+    if (panneau && e.target.contains(panneau._input)) { e.preventDefault(); e.stopImmediatePropagation(); panneau.querySelector('input')?.focus(); return; }
+    if (!window.verifierComptes(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 window.addEventListener('resize', placer);
 document.addEventListener('scroll', placer, true);

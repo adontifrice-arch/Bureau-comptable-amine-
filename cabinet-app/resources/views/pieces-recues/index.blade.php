@@ -6,6 +6,7 @@
     $typesModule = collect(TypesPieces::TYPES)->filter(fn ($t) => $t[1] === $destination)->map(fn ($t) => $t[0]);
 @endphp
 <x-layouts.app :title="'Documents reçus — '.$titres[$destination]">
+    <script>window.PLAN = @js((object) \App\Services\Compta::plan()); window.URL_COMPTES = @js(route('compta.comptes.store'));</script>
     <x-page-header :title="'Documents reçus des clients — '.$titres[$destination]" :back="$retour"
         :subtitle="$destination === 'paie' ? 'Pointages, congés, acomptes et prêts importés dans la paie ; documents des salariés classés dans leur fiche.'
             : ($destination === 'immobilisations' ? 'Factures d’immobilisations et contrats de leasing lus automatiquement.' : 'Pièces comptables lues automatiquement et proposées dans leur journal, à vérifier et valider.')">
@@ -43,7 +44,7 @@
                         <tbody>
                             <template x-for="(x, i) in l" :key="i">
                                 <tr>
-                                    <td class="!py-1.5"><input :name="`lignes[${i}][compte]`" x-model="x.compte" class="input-sm w-28 font-mono"></td>
+                                    <td class="!py-1.5"><input :name="`lignes[${i}][compte]`" x-model="x.compte" class="input-sm w-28 font-mono" data-compte autocomplete="off"></td>
                                     <td class="!py-1.5"><input :name="`lignes[${i}][libelle]`" x-model="x.libelle" class="input-sm"></td>
                                     <td class="!py-1.5"><input :name="`lignes[${i}][debit]`" x-model="x.debit" type="number" step="0.001" min="0" class="input-sm text-right"></td>
                                     <td class="!py-1.5"><input :name="`lignes[${i}][credit]`" x-model="x.credit" type="number" step="0.001" min="0" class="input-sm text-right"></td>

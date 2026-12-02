@@ -209,6 +209,7 @@
                 if (! ok) return alert('Un montant ou un calcul est invalide (en rouge).');
                 if (! this.date) { alert('Saisissez la date de la pièce.'); return this.$refs.date.focus(); }
                 if (! this.pret) return alert(Math.abs(this.S) >= 0.0005 ? 'La pièce n’est pas équilibrée (solde ' + this.fmt(Math.abs(this.S)) + '). F6 solde la pièce.' : 'Saisissez au moins deux lignes (compte et montant).');
+                if (! window.verifierComptes(this.$refs.form)) return;      // compte absent du plan : fenêtre de création
                 localStorage.setItem('piece.dernier', JSON.stringify({ journal: this.j, date: this.date, comptes: this.lignes.filter(l => l.compte).map(l => l.compte) }));
                 this.$nextTick(() => this.$refs.form.submit());
             },
@@ -243,6 +244,7 @@
             <div class="flex items-center gap-3 bg-sky-600 px-4 py-2.5 text-white">
                 <a href="{{ route('compta.index', ['tab' => 'jnl']) }}" class="rounded p-1 hover:bg-white/15" title="Retour au journal"><x-icon name="arrow-left" class="h-5 w-5"/></a>
                 <h1 class="text-lg font-bold">Pièce comptable</h1>
+                <span class="rounded bg-white/20 px-2 py-0.5 text-xs" title="Seules les écritures datées de cette année sont saisies ; changez d’exercice en haut de l’écran Comptabilité">Exercice {{ \App\Support\Exercice::courant($client->id) }}</span>
                 @if($e && $e->trashed())<span class="rounded bg-rose-600 px-2 py-0.5 text-xs">Supprimée</span>@endif
                 @if($e && $e->source)<span class="rounded bg-amber-500/90 px-2 py-0.5 text-xs" title="Pièce générée depuis : {{ $e->origine() }}">{{ $e->origine() }}</span>@endif
                 <div class="ml-auto flex items-center gap-1">
@@ -264,7 +266,7 @@
                         </select>
                         <span class="font-medium uppercase text-slate-600 dark:text-slate-300" x-text="'Journal ' + (journaux[j] || '')"></span></div>
                     <div class="flex items-center gap-3"><label for="pc-ref" class="w-24 font-medium">Référence</label><input id="pc-ref" name="reference" x-model="ref" maxlength="60" class="input !w-56 !py-1" @disabled(! $editable)></div>
-                    <div class="flex items-center gap-3"><label for="pc-date" class="w-24 font-medium">Date pièce</label><input id="pc-date" x-ref="date" type="date" name="date" x-model="date" class="input !w-44 !py-1" required @keydown.enter.prevent="focus(0, 'libelle')" @disabled(! $editable)></div>
+                    <div class="flex items-center gap-3"><label for="pc-date" class="w-24 font-medium">Date pièce</label><input id="pc-date" x-ref="date" type="date" name="date" {!! \App\Support\Exercice::bornes($client->id) !!} x-model="date" class="input !w-44 !py-1" required @keydown.enter.prevent="focus(0, 'libelle')" @disabled(! $editable)></div>
                     <div class="flex items-center gap-3"><span class="w-24 font-medium">N° pièce</span><span class="rounded border border-slate-300 px-3 py-1 font-mono text-base font-semibold text-rose-600 dark:border-slate-600" x-text="numero"></span>
                         <span class="text-slate-500">Libellé compte</span></div>
                 </div>

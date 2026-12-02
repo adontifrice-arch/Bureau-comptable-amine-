@@ -1,5 +1,6 @@
 {{-- Reprise d'un dossier : import de la balance N-1, contrôle des comptes lus, puis écriture d'à-nouveaux au 31/12/N-1. --}}
 <x-layouts.app title="Reprise de la balance N-1">
+    <script>window.PLAN = @js((object) \App\Services\Compta::plan()); window.URL_COMPTES = @js(route('compta.comptes.store'));</script>
     <x-page-header :title="'Reprise de la balance '.($annee - 1)" :subtitle="$client->nom.' · comptabilité tenue à partir de '.$annee" :back="route('compta.index', ['tab' => 'bal', 'annee' => $annee])"/>
 
     @if($existante)
@@ -87,7 +88,7 @@
                     Ajouter au plan comptable les comptes absents, avec leur intitulé (<span x-text="nouveaux"></span>)</label>
                 <div class="flex flex-wrap items-center gap-2" x-show="Math.abs(ecart) > 0.0005">
                     <label class="flex items-center gap-2"><input type="checkbox" name="ecart" value="1" class="rounded border-slate-300 text-brand-600"> Passer l’écart sur le compte d’attente</label>
-                    <input name="compte_ecart" value="{{ $attente }}" class="input w-32 font-mono" aria-label="Compte d’attente">
+                    <input name="compte_ecart" value="{{ $attente }}" class="input w-32 font-mono" aria-label="Compte d’attente" data-compte autocomplete="off">
                 </div>
             </div></div>
 

@@ -56,12 +56,12 @@
             <datalist id="cpts-ach" data-plan>@foreach($pa['comptes'] as $c)<option value="{{ $c['compte'] }}">★ TVA {{ (float) $c['tva_taux'] }} % — {{ \App\Services\Compta::libelle($c['compte']) }}</option>@endforeach @foreach($imp as $n => $l)@continue(in_array((string) $n, $propA, true))<option value="{{ $n }}">{{ $l }}</option>@endforeach</datalist>
             <form method="POST" enctype="multipart/form-data"
                   x-data="factureVentilee(@js(['modeles' => $mAch->mapWithKeys(fn ($m) => [$m->id => $m->valeurs()]), 'defaut' => $pa['comptes'], 'taux' => \App\Services\Saisie::tauxParDefaut($pa),
-                      'vide' => ['timbre' => (float) $pa['timbre'], 'tva_deductible' => $pa['tva_deductible'] ? '1' : '0', 'compte' => (string) $pa['compte'], 'date' => now()->format('Y-m-d'), 'retenue_taux' => (float) $pa['retenue_taux']]]))"
+                      'vide' => ['timbre' => (float) $pa['timbre'], 'tva_deductible' => $pa['tva_deductible'] ? '1' : '0', 'compte' => (string) $pa['compte'], 'date' => \App\Support\Exercice::dateParDefaut($client->id), 'retenue_taux' => (float) $pa['retenue_taux']]]))"
                   @fr-edit.window="ouvrir($event.detail)"
                   :action="e.id ? '{{ url('comptabilite/factures') }}/' + e.id : '{{ route('compta.factures.store') }}'" class="grid gap-4 md:grid-cols-3">@csrf
                 <template x-if="e.id"><input type="hidden" name="_method" value="PUT"></template>
                 @if($mAch->count())<div class="md:col-span-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/40"><label class="label" for="fr-mod">Saisie rapide : partir d’un modèle</label><select id="fr-mod" class="input" @change="appliquer($event.target.value); $event.target.value = ''"><option value="">— choisir un modèle —</option>@foreach($mAch as $m)<option value="{{ $m->id }}">{{ $m->nom }}{{ count($m->lignes()) > 1 ? ' · '.count($m->lignes()).' comptes' : ($m->compte ? ' · '.$m->compte : '') }}</option>@endforeach</select></div>@endif
-                <div><label class="label" for="fr-date">Date *</label><input id="fr-date" type="date" name="date" class="input" x-model="e.date" required></div>
+                <div><label class="label" for="fr-date">Date *</label><input id="fr-date" type="date" name="date" {!! \App\Support\Exercice::bornes($client->id) !!} class="input" x-model="e.date" required></div>
                 <div class="md:col-span-2"><label class="label" for="fr-four">Fournisseur *</label><input id="fr-four" name="fournisseur" class="input" x-model="e.fournisseur" required></div>
                 <div><label class="label" for="fr-mf">Matricule fiscal</label><input id="fr-mf" name="matricule_fiscal" class="input" x-model="e.matricule_fiscal"></div>
                 <div><label class="label" for="fr-ref">N° de facture</label><input id="fr-ref" name="reference" class="input" x-model="e.reference"></div>
@@ -186,7 +186,7 @@
                     <div><label class="label" for="ix-t">Tableau *</label>
                         <select id="ix-t" name="type" class="input" x-model="t" :disabled="!! mis[mi]" required>@foreach(\App\Services\ImportJournal::TYPES as $k => $l)<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></div>
                     <div><label class="label" for="ix-d">Date de l’écriture <span x-show="t === 'paie'">*</span></label>
-                        <input id="ix-d" type="date" name="date" value="{{ old('date') }}" class="input" :required="t === 'paie'">
+                        <input id="ix-d" type="date" name="date" {!! \App\Support\Exercice::bornes($client->id) !!} value="{{ old('date') }}" class="input" :required="t === 'paie'">
                         <p class="mt-1 text-xs text-slate-500" x-text="t === 'paie' ? 'Fin du mois de paie, si le tableau n’a pas de colonne Date.' : 'Facultative : appliquée aux lignes sans date.'"></p></div>
                     <div><label class="label" for="ix-f">Fichier (Excel ou CSV) *</label>
                         <input id="ix-f" type="file" name="fichier" class="input" accept=".xlsx,.xls,.ods,.csv,.txt" required></div>

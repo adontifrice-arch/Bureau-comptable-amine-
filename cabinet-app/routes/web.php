@@ -116,23 +116,23 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
 
     // ---------- Comptabilité ----------
     Route::get('comptabilite', [C\ComptaController::class, 'index'])->name('compta.index');
-    Route::post('comptabilite/factures', [C\ComptaController::class, 'factureStore'])->name('compta.factures.store');
+    Route::post('comptabilite/factures', [C\ComptaController::class, 'factureStore'])->middleware('exercice')->name('compta.factures.store');
     Route::put('comptabilite/factures/{fr}', [C\ComptaController::class, 'factureUpdate'])->name('compta.factures.update');
     Route::delete('comptabilite/factures/{fr}', [C\ComptaController::class, 'factureDestroy'])->name('compta.factures.destroy');
     Route::get('comptabilite/factures/{fr}/fichier', [C\ComptaController::class, 'factureFichier'])->name('compta.factures.fichier');
     // Écriture : fiche (consultation, y compris supprimée), modification, suppression vers « Pièces supprimées », restauration
     // (droits vérifiés dans le contrôleur : chef comptable ou collaborateur autorisé)
     Route::get('comptabilite/ecritures/{ecriture}', [C\ComptaController::class, 'ecriture'])->withTrashed()->name('compta.ecritures.show');
-    Route::put('comptabilite/ecritures/{ecriture}', [C\ComptaController::class, 'ecritureUpdate'])->name('compta.ecritures.update');
+    Route::put('comptabilite/ecritures/{ecriture}', [C\ComptaController::class, 'ecritureUpdate'])->middleware('exercice')->name('compta.ecritures.update');
     Route::post('comptabilite/ecritures/{ecriture}/extourner', [C\ComptaController::class, 'annuler'])->name('compta.ecritures.annuler');
     Route::post('comptabilite/ecritures/{ecriture}/restaurer', [C\ComptaController::class, 'restaurer'])->withTrashed()->name('compta.ecritures.restaurer');
-    Route::post('comptabilite/factures/{fr}/valider', [C\ComptaController::class, 'valider'])->middleware('valideur')->name('compta.factures.valider');
+    Route::post('comptabilite/factures/{fr}/valider', [C\ComptaController::class, 'valider'])->middleware('valideur')->middleware('exercice')->name('compta.factures.valider');
     Route::post('comptabilite/factures/{fr}/rejeter', [C\ComptaController::class, 'rejeter'])->middleware('valideur')->name('compta.factures.rejeter');
-    Route::post('comptabilite/paies/{paie}/valider', [C\ComptaController::class, 'validerPaie'])->middleware('valideur')->name('compta.paies.valider');
-    Route::post('comptabilite/od', [C\ComptaController::class, 'odStore'])->middleware('valideur')->name('compta.od.store');
+    Route::post('comptabilite/paies/{paie}/valider', [C\ComptaController::class, 'validerPaie'])->middleware('valideur')->middleware('exercice')->name('compta.paies.valider');
+    Route::post('comptabilite/od', [C\ComptaController::class, 'odStore'])->middleware('valideur')->middleware('exercice')->name('compta.od.store');
     Route::get('comptabilite/piece', [C\PieceController::class, 'show'])->name('compta.piece');
-    Route::post('comptabilite/piece', [C\PieceController::class, 'store'])->middleware('valideur')->name('compta.piece.store');
-    Route::put('comptabilite/piece/{ecriture}', [C\PieceController::class, 'update'])->name('compta.piece.update');
+    Route::post('comptabilite/piece', [C\PieceController::class, 'store'])->middleware('valideur')->middleware('exercice')->name('compta.piece.store');
+    Route::put('comptabilite/piece/{ecriture}', [C\PieceController::class, 'update'])->middleware('exercice')->name('compta.piece.update');
     Route::post('comptabilite/journaux', [C\ComptaController::class, 'journaux'])->middleware('chef')->name('compta.journaux');
     Route::get('comptabilite/balance-n1', [C\BalanceN1Controller::class, 'index'])->name('compta.balance-n1');
     Route::post('comptabilite/balance-n1/lire', [C\BalanceN1Controller::class, 'lire'])->name('compta.balance-n1.lire');
@@ -142,13 +142,14 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::post('comptabilite/plan/importer', [C\PlanComptableController::class, 'importer'])->name('compta.plan.importer');
     Route::post('comptabilite/plan/retirer', [C\PlanComptableController::class, 'retirer'])->middleware('chef')->name('compta.plan.retirer');
     Route::get('comptabilite/plan/modele', [C\PlanComptableController::class, 'modele'])->name('compta.plan.modele');
-    Route::post('comptabilite/import-excel', [C\ImportJournalController::class, 'importer'])->middleware('valideur')->name('compta.import-excel');
+    Route::post('comptabilite/import-excel', [C\ImportJournalController::class, 'importer'])->middleware('valideur')->middleware('exercice')->name('compta.import-excel');
     Route::get('comptabilite/import-excel/modele/{type}', [C\ImportJournalController::class, 'modele'])->name('compta.import-excel.modele');
     Route::post('comptabilite/modeles-import', [C\ModeleImportController::class, 'store'])->name('compta.modeles-import.store');
     Route::put('comptabilite/modeles-import/{modele}', [C\ModeleImportController::class, 'update'])->name('compta.modeles-import.update');
     Route::delete('comptabilite/modeles-import/{modele}', [C\ModeleImportController::class, 'destroy'])->name('compta.modeles-import.destroy');
     Route::get('comptabilite/balance/imprimer', [C\ComptaController::class, 'balancePrint'])->name('compta.balance.print');
     Route::get('comptabilite/balance/export', [C\ComptaController::class, 'balanceCsv'])->name('compta.balance.csv');
+    Route::get('comptabilite/grand-livre-general/{format}', [C\ComptaController::class, 'grandLivreGeneral'])->whereIn('format', ['imprimer', 'pdf', 'xlsx', 'docx'])->name('compta.grand-livre-general');
     Route::get('comptabilite/grand-livre/imprimer', [C\ComptaController::class, 'grandLivrePrint'])->name('compta.grand-livre.print');
     Route::post('comptabilite/lettrage', [C\LettrageController::class, 'lettrer'])->name('compta.lettrage');
     Route::post('comptabilite/lettrage/retirer', [C\LettrageController::class, 'delettrer'])->name('compta.lettrage.retirer');
@@ -174,24 +175,24 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::put('comptabilite/parametres-factures/modele/{modele}', [C\FactureModeleController::class, 'parametrageUpdate'])->name('compta.modeles-factures.update');
     Route::delete('comptabilite/parametres-factures/modele/{modele}', [C\FactureModeleController::class, 'parametrageDestroy'])->name('compta.modeles-factures.destroy');
     Route::get('comptabilite/saisie-facture/{type}', [C\FactureModeleController::class, 'saisie'])->whereIn('type', ['achat', 'vente'])->name('compta.factures-modele');
-    Route::post('comptabilite/saisie-facture/{type}', [C\FactureModeleController::class, 'saisieStore'])->whereIn('type', ['achat', 'vente'])->name('compta.factures-modele.store');
-    Route::put('comptabilite/saisie-facture/{type}/{facture}', [C\FactureModeleController::class, 'saisieUpdate'])->whereIn('type', ['achat', 'vente'])->whereNumber('facture')->name('compta.factures-modele.update');
+    Route::post('comptabilite/saisie-facture/{type}', [C\FactureModeleController::class, 'saisieStore'])->whereIn('type', ['achat', 'vente'])->middleware('exercice')->name('compta.factures-modele.store');
+    Route::put('comptabilite/saisie-facture/{type}/{facture}', [C\FactureModeleController::class, 'saisieUpdate'])->whereIn('type', ['achat', 'vente'])->whereNumber('facture')->middleware('exercice')->name('compta.factures-modele.update');
 
     // ---------- Saisie rapide : paramétrage, modèles, factures de vente ----------
     Route::post('comptabilite/parametres', [C\SaisieController::class, 'parametres'])->middleware('chef')->name('compta.parametres');
     Route::post('comptabilite/modeles', [C\SaisieController::class, 'modeleStore'])->name('compta.modeles.store');
     Route::put('comptabilite/modeles/{modele}', [C\SaisieController::class, 'modeleUpdate'])->name('compta.modeles.update');
     Route::delete('comptabilite/modeles/{modele}', [C\SaisieController::class, 'modeleDestroy'])->name('compta.modeles.destroy');
-    Route::post('comptabilite/ventes', [C\SaisieController::class, 'venteStore'])->name('compta.ventes.store');
-    Route::put('comptabilite/ventes/{fv}', [C\SaisieController::class, 'venteUpdate'])->name('compta.ventes.update');
+    Route::post('comptabilite/ventes', [C\SaisieController::class, 'venteStore'])->middleware('exercice')->name('compta.ventes.store');
+    Route::put('comptabilite/ventes/{fv}', [C\SaisieController::class, 'venteUpdate'])->middleware('exercice')->name('compta.ventes.update');
     Route::delete('comptabilite/ventes/{fv}', [C\SaisieController::class, 'venteDestroy'])->name('compta.ventes.destroy');
     Route::get('comptabilite/ventes/{fv}/fichier', [C\SaisieController::class, 'venteFichier'])->name('compta.ventes.fichier');
-    Route::post('comptabilite/ventes/{fv}/valider', [C\SaisieController::class, 'venteValider'])->middleware('valideur')->name('compta.ventes.valider');
+    Route::post('comptabilite/ventes/{fv}/valider', [C\SaisieController::class, 'venteValider'])->middleware('valideur')->middleware('exercice')->name('compta.ventes.valider');
     Route::post('comptabilite/ventes/{fv}/rejeter', [C\SaisieController::class, 'venteRejeter'])->middleware('valideur')->name('compta.ventes.rejeter');
 
     // ---------- Relevés bancaires ----------
     Route::post('comptabilite/releves', [C\ReleveController::class, 'importer'])->name('compta.releves.importer');
-    Route::post('comptabilite/releves/lignes', [C\ReleveController::class, 'lignes'])->name('compta.releves.lignes');
+    Route::post('comptabilite/releves/lignes', [C\ReleveController::class, 'lignes'])->middleware('exercice')->name('compta.releves.lignes');
     Route::get('comptabilite/releves/{releve}/fichier', [C\ReleveController::class, 'fichier'])->name('compta.releves.fichier');
     Route::delete('comptabilite/releves/{releve}', [C\ReleveController::class, 'destroy'])->name('compta.releves.destroy');
 

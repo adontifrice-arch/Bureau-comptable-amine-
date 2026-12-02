@@ -211,6 +211,128 @@ class RemarquesComptaTest extends TestCase
         $this->assertSame(1, \App\Models\ModeleImport::count());
     }
 
+    public function test_modele_d_import_avec_colonnes_ventilees_et_comptes(): void
+    {
+        foreach (['60611' => 'Achats 7 %', '60612' => 'Achats 19 %', '6058' => 'FODEC', '4353' => 'Retenue à la source'] as $n => $l) Compte::create(['numero' => $n, 'libelle' => $l, 'client_id' => $this->client->id]);
+        $this->post(route('compta.modeles-import.store'), ['nom' => 'Achats ventilés', 'type' => 'achat', 'ligne_entete' => 1, 'par_entete' => '1',
+            'colonnes' => ['date' => 'Date', 'reference' => 'Facture', 'tiers' => 'Fournisseur', 'ttc' => 'TTC', 'ht' => 'ignoré'],
+            'ventilation' => [
+                ['libelle' => 'HT 7 %', 'colonne' => 'HT 7%', 'compte' => '60611', 'sens' => 'debit'],
+                ['libelle' => 'TVA 7 %', 'colonne' => 'TVA 7%', 'compte' => '4366', 'sens' => 'debit'],
+                ['libelle' => 'HT 19 %', 'colonne' => 'HT 19%', 'compte' => '60612', 'sens' => 'debit'],
+                ['libelle' => 'TVA 19 %', 'colonne' => 'TVA 19%', 'compte' => '4366', 'sens' => 'debit'],
+                ['libelle' => 'FODEC', 'colonne' => 'FODEC', 'compte' => '6058', 'sens' => 'debit'],
+                ['libelle' => 'Retenue', 'colonne' => 'RS', 'compte' => '4353', 'sens' => 'credit'],
+                ['libelle' => '', 'colonne' => '', 'compte' => ''],                       // ligne vide ignorée
+            ]])->assertSessionHas('ok');
+        $m = \App\Models\ModeleImport::firstOrFail();
+        $this->assertCount(6, $m->ventilation());
+        $this->assertArrayNotHasKey('ht', $m->colonnes);                                 // remplacé par les colonnes ventilées
+
+        $f = $this->csv('achats.csv', "Date;Facture;Fournisseur;HT 7%;TVA 7%;HT 19%;TVA 19%;FODEC;RS;TTC\n"
+            ."05/01/2026;F1;Alpha;100;7;200;38;3;15;348\n06/01/2026;F2;Beta;;;50;9,5;;;59,5\n");
+        $this->post(route('compta.import-excel'), ['journal' => 'ACH', 'modele' => $m->id, 'fichier' => $f])->assertSessionHas('ok');
+        $e = Ecriture::where('reference', 'F1')->firstOrFail();
+        $l = $e->lignes->mapWithKeys(fn ($x) => [$x->compte => [(float) $x->debit, (float) $x->credit]])->all();
+        $this->assertSame([100.0, 0.0], $l['60611']);
+        $this->assertSame(45.0, (float) $e->lignes->where('compte', '4366')->sum('debit'));   // TVA 7 % et 19 % : deux lignes au même compte
+        $this->assertSame([3.0, 0.0], $l['6058']);
+        $this->assertSame([0.0, 15.0], $l['4353']);
+        $this->assertSame([0.0, 333.0], $l['401']);                                      // 348 TTC − 15 de retenue
+        $this->assertSame(2, $e->lignes->where('compte', '4366')->count());
+        $this->assertSame(59.5, (float) Ecriture::where('reference', 'F2')->firstOrFail()->lignes->firstWhere('compte', '401')->credit);
+
+        // TTC différent de la somme des colonnes : tout le fichier est refusé
+        $f = $this->csv('achats.csv', "Date;Facture;Fournisseur;HT 7%;TVA 7%;HT 19%;TVA 19%;FODEC;RS;TTC\n07/01/2026;F3;Alpha;100;7;;;;;110\n");
+        $this->post(route('compta.import-excel'), ['journal' => 'ACH', 'modele' => $m->id, 'fichier' => $f])->assertSessionHas('err', fn ($x) => str_contains($x, 'TTC'));
+        $this->assertSame(0, Ecriture::where('reference', 'F3')->count());
+
+        // Compte manquant sur une colonne ventilée : refusé
+        $this->post(route('compta.modeles-import.store'), ['nom' => 'X', 'type' => 'vente', 'ligne_entete' => 1, 'colonnes' => ['date' => 'A'],
+            'ventilation' => [['libelle' => 'FODEC', 'colonne' => 'B', 'compte' => '', 'sens' => 'credit']]])->assertSessionHasErrors('ventilation.0.compte');
+        $this->get(route('compta.index', ['tab' => 'param']))->assertOk()->assertSee('Colonnes ventilées')->assertSee('HT en suspension');
+    }
+
+    public function test_un_compte_absent_du_plan_est_refuse_dans_le_parametrage(): void
+    {
+        Compta::$controleComptes = true;
+        $this->assertNotEmpty(Compta::comptesInexistants(['999991']));
+        // Journal ajouté avec un compte associé inexistant : refusé, rien n'est créé
+        $this->post(route('compta.journaux'), ['code' => 'BQ9', 'libelle' => 'Banque test', 'compte' => '999991'])->assertSessionHas('err', fn ($m) => str_contains($m, '999991'));
+        $this->assertArrayNotHasKey('BQ9', Ecriture::journaux($this->client->id));
+        // Modèle de saisie libre et colonnes ventilées d'un modèle d'import : refusés
+        $this->post(route('compta.modeles.store'), ['type' => 'achat', 'nom' => 'X', 'comptes' => [['compte' => '999991', 'tva_taux' => 19]]])->assertSessionHas('err', fn ($m) => str_contains($m, '999991'));
+        $this->post(route('compta.modeles-import.store'), ['nom' => 'X', 'type' => 'achat', 'ligne_entete' => 1, 'colonnes' => ['date' => 'A'],
+            'ventilation' => [['libelle' => 'HT', 'colonne' => 'B', 'compte' => '999991', 'sens' => 'debit']]])->assertSessionHas('err', fn ($m) => str_contains($m, '999991'));
+        $this->assertSame(0, \App\Models\ModeleImport::count());
+        // Une fois le compte créé (fenêtre « créer le compte »), il passe
+        $this->postJson(route('compta.comptes.store'), ['numero' => '999991', 'libelle' => 'Compte test'])->assertCreated();
+        $this->post(route('compta.journaux'), ['code' => 'BQ9', 'libelle' => 'Banque test', 'compte' => '999991'])->assertSessionHas('ok');
+        // Les pages fournissent le plan au contrôle des champs de compte
+        $this->get(route('compta.balance-n1'))->assertOk()->assertSee('window.PLAN', false);
+    }
+
+    public function test_grand_livre_general_imprimable_et_exportable_pdf_excel_word(): void
+    {
+        Compta::passer($this->client->id, '2026-01-05', 'ACH', 'Facture STEG & co', [
+            ['compte' => '6061', 'debit' => 100, 'credit' => 0], ['compte' => '4366', 'debit' => 19, 'credit' => 0], ['compte' => '401', 'debit' => 0, 'credit' => 119]]);
+        $p = ['annee' => 2026, 'du' => '4', 'au' => '4'];
+
+        $this->get(route('compta.index', ['tab' => 'gl'] + $p))->assertSee(route('compta.grand-livre-general', ['format' => 'xlsx'] + $p));
+        $this->get(route('compta.grand-livre-general', ['format' => 'imprimer'] + $p))->assertOk()
+            ->assertSee('GRAND LIVRE GÉNÉRAL 2026')->assertSee('Comptes commençant par 4')->assertSee('Total 4366')->assertDontSee('Total 6061')->assertSee('TOTAL GÉNÉRAL (2 comptes)');
+
+        $x = $this->get(route('compta.grand-livre-general', ['format' => 'xlsx'] + $p))->assertOk()->assertDownload(\App\Services\Exports\GrandLivreGeneral::nom($this->client, 2026, 'xlsx'));
+        $ws = \PhpOffice\PhpSpreadsheet\IOFactory::load($x->baseResponse->getFile()->getPathname())->getActiveSheet();
+        $valeurs = collect($ws->toArray(null, false, false))->flatten()->filter()->map(fn ($v) => (string) $v);
+        $this->assertTrue($valeurs->contains('Total 4366') && $valeurs->contains('Facture STEG & co') && ! $valeurs->contains('Total 6061'));
+
+        $d = $this->get(route('compta.grand-livre-general', ['format' => 'docx'] + $p))->assertOk();
+        $zip = new \ZipArchive(); $zip->open($d->baseResponse->getFile()->getPathname());
+        $xml = $zip->getFromName('word/document.xml'); $zip->close();
+        $this->assertStringContainsString('Facture STEG &amp; co', $xml);
+        $this->assertStringContainsString('Total 401', $xml);
+
+        $pdf = $this->get(route('compta.grand-livre-general', ['format' => 'pdf'] + $p))->assertOk();
+        $contenu = file_get_contents($pdf->baseResponse->getFile()->getPathname());
+        $this->assertStringStartsWith('%PDF', $contenu);
+        $this->assertStringContainsString('(Total 4366)', $contenu);
+        $this->assertStringContainsString('(Facture STEG & co)', $contenu);
+        $this->assertStringContainsString(iconv('UTF-8', 'Windows-1252', '(GRAND LIVRE GÉNÉRAL 2026)'), $contenu);
+    }
+
+    public function test_dans_l_exercice_n_seules_les_ecritures_de_n_sont_saisies(): void
+    {
+        $piece = fn ($date) => ['date' => $date, 'journal' => 'OD', 'libelle' => 'Frais', 'lignes' => [
+            ['compte' => '6278', 'debit' => 10, 'credit' => 0], ['compte' => '532', 'debit' => 0, 'credit' => 10]]];
+
+        // Exercice 2025 choisi en haut de la Comptabilité : une pièce de 2026 est refusée, une de 2025 acceptée
+        $this->get(route('compta.index', ['tab' => 'jnl', 'annee' => 2025]))->assertOk();
+        $this->assertSame(2025, \App\Support\Exercice::courant($this->client->id));
+        $this->post(route('compta.piece.store'), $piece('2026-01-15'))->assertSessionHasErrors(['date' => \App\Support\Exercice::message(2025, 2026)]);
+        $this->assertSame(0, Ecriture::count());
+        $this->post(route('compta.piece.store'), $piece('2025-06-30'));
+        $this->assertSame(1, Ecriture::whereYear('date', 2025)->count());
+        $this->get(route('compta.piece'))->assertSee('Exercice 2025')->assertSee('max="2025-12-31"', false);
+
+        // Import Excel : une ligne hors exercice refuse tout le fichier
+        $od = $this->csv('od.csv', "Date;N° pièce;Compte;Libellé;Débit;Crédit\n31/12/2025;1;6811;Dot;100;\n31/12/2025;1;2815;Dot;;100\n02/01/2026;2;6278;Frais;5;\n02/01/2026;2;532;Frais;;5\n");
+        $this->post(route('compta.import-excel'), ['journal' => 'OD', 'type' => 'libre', 'fichier' => $od])->assertSessionHas('err', fn ($m) => str_contains($m, 'Exercice 2025'));
+        $this->assertSame(1, Ecriture::count());
+
+        // Modification d'une écriture vers une autre année : refusée
+        $e = Ecriture::firstOrFail();
+        $this->put(route('compta.piece.update', $e), $piece('2026-02-01'))->assertSessionHasErrors('date');
+        $this->assertSame('2025-06-30', $e->fresh()->date->format('Y-m-d'));
+
+        // Exercice 2026 : la pièce de 2026 passe ; les traitements automatiques ne sont pas concernés
+        $this->get(route('compta.index', ['annee' => 2026]))->assertOk();
+        $this->post(route('compta.piece.store'), $piece('2026-01-15'));
+        $this->assertSame(1, Ecriture::whereYear('date', 2026)->count());
+        Compta::passer($this->client->id, '2024-12-31', 'OD', 'Hors requête de saisie', $piece('')['lignes']);
+        $this->assertSame(3, Ecriture::count());
+    }
+
     public function test_import_du_plan_comptable_du_dossier(): void
     {
         $autre = Client::factory()->create();

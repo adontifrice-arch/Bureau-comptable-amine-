@@ -94,7 +94,9 @@ class ImportJournal
         [$cols, $debut] = $modele ? self::enteteModele($rows, $modele) : self::entete($rows, $type);
         $erreurs = [];
         $E = match ($type) {
-            'achat', 'vente' => self::factures($rows, $debut, $cols, $type, $client, $dateDefaut, $erreurs),
+            'achat', 'vente' => $modele && $modele->ventilation()
+                ? self::facturesVentilees($rows, $debut, $cols, $type, $client, $modele->ventilation(), $dateDefaut, $erreurs)
+                : self::factures($rows, $debut, $cols, $type, $client, $dateDefaut, $erreurs),
             'paie' => self::paie($rows, $debut, $cols, $dateDefaut, $erreurs),
             'caisse' => self::caisse($rows, $debut, $cols, $client, $journal, $dateDefaut, $erreurs),
             default => self::libre($rows, $debut, $cols, $dateDefaut, $erreurs),
@@ -161,21 +163,26 @@ class ImportJournal
         $L = max(0, (int) $m->ligne_entete);
         $entete = $L > 0 ? array_map(fn ($v) => self::norm($v), array_values((array) ($rows[$L - 1] ?? []))) : [];
         $c = []; $erreurs = [];
-        foreach ($m->colonnesDefinies() as $cle => $v) {
-            if (! isset(self::CHAMPS[$type][$cle])) continue;
+        $trouver = function (string $cle, string $libelle, string $v) use ($m, $entete, $L, &$c, &$erreurs) {
             if (! $m->par_entete) {
                 $i = ModeleImport::indiceLettre($v);
-                if ($i === null) { $erreurs[] = self::CHAMPS[$type][$cle].' : « '.$v.' » n’est pas une lettre de colonne.'; continue; }
-                $c[$cle] = $i;
-                continue;
+                if ($i === null) $erreurs[] = $libelle.' : « '.$v.' » n’est pas une lettre de colonne.';
+                else $c[$cle] = $i;
+                return;
             }
             $t = self::norm($v);
-            $i = array_search($t, $entete, true);
+            $i = array_search($t, $entete, true);                                // en-tête identique, sinon le contenant
             if ($i === false) foreach ($entete as $k => $e) { if ($t !== '' && $e !== '' && str_contains($e, $t)) { $i = $k; break; } }
-            if ($i === false) $erreurs[] = self::CHAMPS[$type][$cle].' : colonne « '.$v.' » introuvable '.($L > 0 ? 'ligne '.$L.' du fichier' : '(le modèle n’a pas de ligne d’en-tête)').'.';
+            if ($i === false) $erreurs[] = $libelle.' : colonne « '.$v.' » introuvable '.($L > 0 ? 'ligne '.$L.' du fichier' : '(le modèle n’a pas de ligne d’en-tête)').'.';
             else $c[$cle] = $i;
+        };
+        foreach ($m->colonnesDefinies() as $cle => $v) {
+            if (isset(self::CHAMPS[$type][$cle])) $trouver($cle, self::CHAMPS[$type][$cle], $v);
         }
-        foreach (self::REQUISES[$type] as $g) {
+        // Colonnes ventilées : clés v0, v1…
+        $vent = $m->ventilation();
+        foreach ($vent as $i => $v) $trouver('v'.$i, $v['libelle'], $v['colonne']);
+        foreach ($vent ? [['date']] : self::REQUISES[$type] as $g) {
             if (! collect($g)->contains(fn ($k) => isset($c[$k]))) {
                 $erreurs[] = 'Colonne indispensable non définie : '.collect($g)->map(fn ($k) => self::CHAMPS[$type][$k])->implode(' ou ').'.';
             }
@@ -264,6 +271,47 @@ class ImportJournal
                 ['compte' => '4367', 'debit' => 0, 'credit' => $tva],
                 ['compte' => (string) ($p['compte_timbre'] ?? '') ?: '437', 'debit' => 0, 'credit' => $tim],
             ];
+            $E[] = ['date' => $date, 'libelle' => trim($lib), 'reference' => $ref ?: null, 'lignes' => self::sens($L), 'ligne' => $n];
+        }
+        return $E;
+    }
+
+    /**
+     * Achats ou ventes selon les colonnes ventilées d'un modèle : chaque montant non nul passe à son compte, dans son sens ;
+     * le compte du tiers reçoit le solde (TTC, diminué par exemple d'une retenue à la source portée dans l'autre sens).
+     * Une colonne TTC, si elle est indiquée, doit égaler la somme des montants du sens habituel (débit à l'achat, crédit à la vente).
+     */
+    private static function facturesVentilees(array $rows, int $debut, array $cols, string $type, int $client, array $vent, ?string $dateDefaut, array &$erreurs): array
+    {
+        $achat = $type === 'achat';
+        $p = $achat ? Saisie::achat($client) : Saisie::vente($client);
+        $tiersDefaut = (string) ($p['compte_tiers'] ?: ($achat ? '401' : '411'));
+        $habituel = $achat ? 'debit' : 'credit';
+        $E = [];
+        foreach (array_slice($rows, $debut, null, true) as $i => $row) {
+            $row = array_values((array) $row); $n = $i + 1;
+            if (self::ignorer($row)) continue;
+            $m = []; foreach ($vent as $k => $v) $m[$k] = self::montant($row, $cols, 'v'.$k);
+            if (! array_filter($m)) continue;                                      // ligne sans montant
+            $date = self::date($row, $cols, $dateDefaut, $n, $erreurs);
+            $tiers = self::compte($row, $cols, 'compte_tiers') ?: $tiersDefaut;
+            if (! ctype_digit($tiers)) { $erreurs[] = 'Ligne '.$n.' : compte de tiers « '.$tiers.' » invalide.'; continue; }
+            $L = []; $solde = 0.0; $brut = 0.0;
+            foreach ($vent as $k => $v) {
+                if (! $m[$k]) continue;
+                $L[] = ['compte' => $v['compte'], 'debit' => $v['sens'] === 'debit' ? $m[$k] : 0, 'credit' => $v['sens'] === 'credit' ? $m[$k] : 0];
+                $solde += $v['sens'] === 'debit' ? $m[$k] : -$m[$k];
+                if ($v['sens'] === $habituel) $brut += $m[$k];
+            }
+            $solde = r3($solde);
+            $ttc = self::montant($row, $cols, 'ttc');
+            if (isset($cols['ttc']) && $ttc && abs($ttc - r3($brut)) > 0.0015) {
+                $erreurs[] = 'Ligne '.$n.' : TTC '.n3($ttc).' ≠ somme des colonnes ('.n3(r3($brut)).').'; continue;
+            }
+            if (! $date) continue;
+            $L[] = ['compte' => $tiers, 'debit' => $solde < 0 ? -$solde : 0, 'credit' => $solde > 0 ? $solde : 0];
+            $ref = self::texte($row, $cols, 'reference'); $nom = self::texte($row, $cols, 'tiers');
+            $lib = self::texte($row, $cols, 'libelle') ?: 'Facture '.($ref !== '' ? $ref.' ' : '').($nom !== '' ? '– '.$nom : '');
             $E[] = ['date' => $date, 'libelle' => trim($lib), 'reference' => $ref ?: null, 'lignes' => self::sens($L), 'ligne' => $n];
         }
         return $E;
