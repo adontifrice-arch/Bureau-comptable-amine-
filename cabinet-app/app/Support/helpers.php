@@ -26,6 +26,18 @@ if (! function_exists('montant_lettres')) {
         return mb_strtoupper($s);
     }
 }
+if (! function_exists('csv_q')) {
+    /**
+     * Cellule CSV entre guillemets ; un texte qui commence par = + - @ (ou tabulation, retour) est préfixé d'une apostrophe
+     * pour qu'Excel ne l'exécute pas comme une formule (injection CSV). Les nombres négatifs (-12,500) restent des nombres.
+     */
+    function csv_q($t): string
+    {
+        $t = (string) $t;
+        if ($t !== '' && preg_match('/^[=+@\t\r]|^-(?![\d\s.,]*$)/', $t)) $t = "'".$t;
+        return '"'.str_replace('"', '""', $t).'"';
+    }
+}
 if (! function_exists('r3')) {
     function r3($v): float { return round((float) $v, 3); }
 }

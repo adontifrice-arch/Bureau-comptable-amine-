@@ -86,8 +86,12 @@ class BalanceN1Controller extends Controller
         $d = $r->validate(['annee' => 'required|integer|min:2000|max:2100', 'lignes' => 'required|json', 'ecart' => 'nullable|boolean',
             'compte_ecart' => 'nullable|regex:/^\d{1,10}$/', 'ajouter_comptes' => 'nullable|boolean']);
         $annee = (int) $d['annee'];
-        $L = collect(json_decode($d['lignes'], true))->map(fn ($l) => ['compte' => trim((string) ($l['compte'] ?? '')), 'libelle' => trim((string) ($l['libelle'] ?? '')),
-            'debit' => r3(abs((float) ($l['debit'] ?? 0))), 'credit' => r3(abs((float) ($l['credit'] ?? 0)))])
+        // Un montant négatif change de colonne (−500 au débit = 500 au crédit) au lieu de perdre son signe
+        $L = collect(json_decode($d['lignes'], true))->map(function ($l) {
+            $db = (float) ($l['debit'] ?? 0); $cr = (float) ($l['credit'] ?? 0);
+            return ['compte' => trim((string) ($l['compte'] ?? '')), 'libelle' => trim((string) ($l['libelle'] ?? '')),
+                'debit' => r3(max($db, 0) + max(-$cr, 0)), 'credit' => r3(max($cr, 0) + max(-$db, 0))];
+        })
             ->filter(fn ($l) => $l['compte'] !== '' && ($l['debit'] > 0 || $l['credit'] > 0))->values();
         if ($bad = $L->first(fn ($l) => ! preg_match('/^\d{1,10}$/', $l['compte']))) return back()->with('err', 'Compte invalide : « '.$bad['compte'].' » (chiffres uniquement).');
         if ($L->count() < 2) return back()->with('err', 'La balance doit comporter au moins deux comptes soldés.');

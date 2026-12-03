@@ -40,6 +40,12 @@ class ComptabilisationAmortissements
      */
     public static function comptabiliser(Client $client, int $exercice, ?int $user): ?Ecriture
     {
+        // Un seul calcul à la fois par dossier et exercice : deux envois simultanés ne passent pas deux fois la même dotation
+        return \Illuminate\Support\Facades\Cache::lock('amo:'.$client->id.':'.$exercice, 120)->block(30, fn () => self::comptabiliserSansVerrou($client, $exercice, $user));
+    }
+
+    private static function comptabiliserSansVerrou(Client $client, int $exercice, ?int $user): ?Ecriture
+    {
         $lignes = self::etat($client, $exercice)->filter(fn ($l) => $l['ecart'] > 0.0005 && $l['immo']->amortissable());
         if ($lignes->isEmpty()) return null;
 

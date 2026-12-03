@@ -44,7 +44,7 @@ class EcheancierController extends Controller
         abort_unless($client, 404);
         $P = self::parametres($r, $client->id, (int) $r->input('annee', now()->year));
         $n = fn ($v) => number_format((float) $v, 3, ',', '');
-        $q = fn ($t) => '"'.str_replace('"', '""', (string) $t).'"';
+        $q = fn ($t) => csv_q($t);                                     // guillemets + neutralisation des formules
         $row = fn (array $c) => implode(';', $c)."\r\n";
         $cols = array_keys(Echeancier::TRANCHES);
         $out = "\xEF\xBB\xBF".$row(array_merge(['Compte', 'Tiers', 'Pièce', 'Date', 'Échéance', 'Retard (j)'], array_values(Echeancier::TRANCHES), ['Non affecté', 'Total']));

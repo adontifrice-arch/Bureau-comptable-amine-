@@ -34,6 +34,7 @@ class FraisController extends Controller
 
     public function update(Request $r, NoteFrais $note)
     {
+        $this->exigerAuteurOuChef($note);
         $d = $this->valider($r);
         if ($r->hasFile('justificatif')) {
             if ($note->justificatif) Storage::delete($note->justificatif);
@@ -45,15 +46,24 @@ class FraisController extends Controller
 
     public function toggle(NoteFrais $note)
     {
+        abort_unless(auth()->user()?->estChef(), 403, 'Seul un chef marque une note de frais comme remboursée.');
         $note->update(['rembourse' => ! $note->rembourse]);
         return back();
     }
 
     public function destroy(NoteFrais $note)
     {
+        $this->exigerAuteurOuChef($note);
         if ($note->justificatif) Storage::delete($note->justificatif);
         $note->delete();
         return back()->with('ok', 'Note de frais supprimée.');
+    }
+
+    /** Une note de frais ne se modifie ou ne se supprime que par son auteur ou un chef (et plus du tout une fois remboursée, sauf chef). */
+    private function exigerAuteurOuChef(NoteFrais $note): void
+    {
+        $u = auth()->user();
+        abort_unless($u && ($u->estChef() || ((int) $note->user_id === (int) $u->id && ! $note->rembourse)), 403, 'Note de frais d’un autre utilisateur, ou déjà remboursée.');
     }
 
     public function justificatif(NoteFrais $note)

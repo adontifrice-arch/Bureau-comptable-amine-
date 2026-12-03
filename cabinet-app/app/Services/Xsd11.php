@@ -43,10 +43,15 @@ class Xsd11
                 if (isset($vus[$nom])) continue;
                 $vus[$nom] = true;
                 $s = new DOMDocument();
-                if (! @$s->load(dirname($schema).'/'.$nom)) return ['Schéma illisible : '.$nom];
+                if (! @$s->load(dirname($schema).'/'.$nom, LIBXML_NONET)) return ['Schéma illisible : '.$nom];
                 $x = new DOMXPath($s);
                 $x->registerNamespace('xsd', self::XS);
-                foreach ($x->query('/xsd:schema/xsd:include/@schemaLocation | /xsd:schema/xsd:import/@schemaLocation') as $inc) $a_faire[] = basename($inc->value);
+                // Schémas inclus : toujours lus dans le même dossier local (jamais d'URL ni de chemin extérieur)
+                foreach ($x->query('//xsd:include/@schemaLocation | //xsd:import/@schemaLocation | //xsd:redefine/@schemaLocation') as $inc) {
+                    $b = basename(str_replace('\\', '/', $inc->value));
+                    $inc->value = $b;
+                    $a_faire[] = $b;
+                }
 
                 // Types conditionnels : choix de l'alternative d'après les éléments du document
                 foreach (iterator_to_array($x->query('//xsd:element[xsd:alternative]')) as $el) {

@@ -499,8 +499,8 @@ class DeclarationController extends Controller
             $h = $this->entete($client, $d); $mil = fn ($v) => (string) (int) round((float) $v * 1000); $dt = fn ($v) => $v ? Carbon::parse($v)->format('dmY') : '';
             $out .= self::SUSPENSION[$type].' · '.static::libellePeriode($type, $periode)."\r\n";
             $out .= "Numero d'ordre;Num autorisation d'achat en suspension de TVA;Bon de commande numero;Bon de commande date;Matricule fiscal fournisseur;Nom et prenom ou raison sociale;Facture numero;Facture date;Prix HT (millimes);TVA suspendue (millimes);Objet\r\n";
-            foreach (array_values($d->annexes['l'] ?? []) as $i => $l) $out .= implode(';', [$i + 1, '"'.(($l['aut'] ?? '') ?: ($h['aut'] ?? '')).'"', '"'.($l['att'] ?? '').'"', '"'.$dt($l['att_date'] ?? null).'"',
-                '"'.($l['id'] ?? '').'"', '"'.$l['nom'].'"', '"'.$l['fac'].'"', '"'.$dt($l['fac_date']).'"', $mil($l['ht']), $mil($l['tva']), '"'.($l['objet'] ?? '').'"'])."\r\n";
+            foreach (array_values($d->annexes['l'] ?? []) as $i => $l) $out .= implode(';', [$i + 1, csv_q((($l['aut'] ?? '') ?: ($h['aut'] ?? ''))), csv_q(($l['att'] ?? '')), csv_q($dt($l['att_date'] ?? null)),
+                csv_q(($l['id'] ?? '')), csv_q($l['nom']), csv_q($l['fac']), csv_q($dt($l['fac_date'])), $mil($l['ht']), $mil($l['tva']), csv_q(($l['objet'] ?? ''))])."\r\n";
             $t = static::totauxSuspension($d);
             $out .= 'Total;;;;;;;;'.$mil($t['ht']).';'.$mil($t['tva']).";\r\n";
         } elseif ($type === 'sven') {
@@ -508,8 +508,8 @@ class DeclarationController extends Controller
             $mil = fn ($v) => (string) (int) round((float) $v * 1000); $dt = fn ($v) => $v ? Carbon::parse($v)->format('dmY') : '';
             $out .= self::SUSPENSION[$type].' · '.static::libellePeriode($type, $periode)."\r\n";
             $out .= "Numero d'ordre;Facture numero;Facture date;Type identifiant;Identifiant;Nom et prenom ou raison sociale;Adresse;Autorisation numero;Autorisation date;Prix HT (millimes);Taux FODEC;Montant FODEC;Taux droit de consommation;Montant droit de consommation;Taux TVA;Montant TVA\r\n";
-            foreach (array_values($d->annexes['l'] ?? []) as $i => $l) $out .= implode(';', [$i + 1, '"'.$l['fac'].'"', '"'.$dt($l['fac_date']).'"', $l['idk'] ?? '', '"'.($l['id'] ?? '').'"', '"'.$l['nom'].'"',
-                '"'.($l['adr'] ?? '').'"', '"'.($l['att'] ?? '').'"', '"'.$dt($l['att_date'] ?? null).'"', $mil($l['ht']), (float) ($l['fodec_taux'] ?? 0), $mil($l['fodec'] ?? 0),
+            foreach (array_values($d->annexes['l'] ?? []) as $i => $l) $out .= implode(';', [$i + 1, csv_q($l['fac']), csv_q($dt($l['fac_date'])), $l['idk'] ?? '', csv_q(($l['id'] ?? '')), csv_q($l['nom']),
+                csv_q(($l['adr'] ?? '')), csv_q(($l['att'] ?? '')), csv_q($dt($l['att_date'] ?? null)), $mil($l['ht']), (float) ($l['fodec_taux'] ?? 0), $mil($l['fodec'] ?? 0),
                 (float) ($l['dc_taux'] ?? 0), $mil($l['dc'] ?? 0), (float) $l['taux'], $mil($l['tva'])])."\r\n";
             $t = static::totauxSuspension($d);
             $out .= 'Total;;;;;;;;;'.$mil($t['ht']).';;'.$mil($t['fodec']).';;'.$mil($t['dc']).';;'.$mil($t['tva'])."\r\n";
@@ -526,7 +526,7 @@ class DeclarationController extends Controller
                 foreach (array_values($d->annexes[$k] ?? []) as $i => $l) {
                     $l = DeclarationEmployeur::normaliser($k, $l);
                     $val = fn ($kk, $x) => match ($x[1]) { 'm' => $nn($l[$kk] ?? 0), 'd' => ! empty($l[$kk]) ? dfr($l[$kk]) : '', default => $l[$kk] ?? '' };
-                    $out .= implode(';', array_merge([$i + 1, $l['idk'] ?? '', '"'.($l['id'] ?? '').'"', '"'.$l['nom'].'"', '"'.($l['act'] ?? '').'"', '"'.($l['adr'] ?? '').'"'],
+                    $out .= implode(';', array_merge([$i + 1, $l['idk'] ?? '', csv_q(($l['id'] ?? '')), csv_q($l['nom']), csv_q(($l['act'] ?? '')), csv_q(($l['adr'] ?? ''))],
                         array_map($val, array_keys($z), $z)))."\r\n";
                 }
                 $out .= "\r\n";
@@ -548,11 +548,11 @@ class DeclarationController extends Controller
                 foreach ($DEF as [$titre, , $L]) foreach ($L as $k => [$lib, , $nat]) {
                     $v = $k === 'ded_acp' ? ($C['acomptes'] ?? 0) : ($f[$k] ?? null);
                     if ($v === null || $v === '' || $v === false || (in_array($nat, ['m', 'r', 'c'], true) && ! (float) $v)) continue;
-                    $out .= '"'.$titre.'";"'.$lib.'";'.(in_array($nat, ['m', 'r', 'c'], true) ? $nn($v) : ($nat === 'x' ? 'oui' : '"'.$v.'"'))."\r\n";
+                    $out .= '"'.$titre.'";"'.$lib.'";'.(in_array($nat, ['m', 'r', 'c'], true) ? $nn($v) : ($nat === 'x' ? 'oui' : csv_q($v)))."\r\n";
                 }
                 foreach ($TAB as $t => [$tt, , $cols]) if (! empty($f[$t])) {
                     $out .= "\r\n\"$tt\"\r\n".implode(';', array_map(fn ($x) => '"'.$x[0].'"', $cols))."\r\n";
-                    foreach ($f[$t] as $l) $out .= implode(';', array_map(fn ($c) => in_array($cols[$c][2], ['m', 'r'], true) ? $nn($l[$c] ?? 0) : '"'.($l[$c] ?? '').'"', array_keys($cols)))."\r\n";
+                    foreach ($f[$t] as $l) $out .= implode(';', array_map(fn ($c) => in_array($cols[$c][2], ['m', 'r'], true) ? $nn($l[$c] ?? 0) : csv_q(($l[$c] ?? '')), array_keys($cols)))."\r\n";
                 }
                 $out .= "\r\nSynthèse;Dû;Pénalités;Total\r\n";
                 foreach ($C['synthese'] as $k => $x) $out .= '"'.DeclarationAnnuelle::LIB_SYNTHESE[$k].'";'.$nn($x['III']).';'.$nn($x['pen']).';'.$nn($x['tot'])."\r\n";
@@ -598,6 +598,37 @@ class DeclarationController extends Controller
      * - de la paie clôturée du mois (IRPP, CSS, TFP, FOPROLOS) ;
      * - de la déclaration du mois précédent (crédit de TVA).
      */
+    /** Écritures du mois hors factures de vente validées (source « fv: ») : [CA (classe 70), TVA collectée (4367)]. */
+    private function ventesHorsFactures(int $client, string $from, string $to): array
+    {
+        $q = fn (string $pre) => \App\Models\EcritureLigne::query()->join('ecritures', 'ecritures.id', '=', 'ecriture_lignes.ecriture_id')
+            ->whereNull('ecritures.deleted_at')->where('ecritures.client_id', $client)->whereDate('ecritures.date', '>=', $from)->whereDate('ecritures.date', '<=', $to)
+            ->where(fn ($w) => $w->whereNull('ecritures.source')->orWhere('ecritures.source', 'not like', 'fv:%'))
+            ->where('ecriture_lignes.compte', 'like', $pre.'%')->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as s')->value('s');
+        return [r3((float) $q('70')), r3((float) $q('4367'))];
+    }
+
+    /**
+     * Écritures du mois hors factures reçues validées (source « fr: ») portant de la TVA déductible (4366) :
+     * ['tvd_al' => [base, tva], 'tvd_eql' => [base, tva]] ; base = charges (classe 6, hors timbre 6654) ou immobilisations (classe 2) de l'écriture.
+     */
+    private function achatsHorsFactures(int $client, string $from, string $to): array
+    {
+        $ids = \App\Models\EcritureLigne::query()->join('ecritures', 'ecritures.id', '=', 'ecriture_lignes.ecriture_id')
+            ->whereNull('ecritures.deleted_at')->where('ecritures.client_id', $client)->whereDate('ecritures.date', '>=', $from)->whereDate('ecritures.date', '<=', $to)
+            ->where(fn ($w) => $w->whereNull('ecritures.source')->orWhere('ecritures.source', 'not like', 'fr:%'))
+            ->where('ecriture_lignes.compte', 'like', '4366%')->distinct()->pluck('ecriture_lignes.ecriture_id');
+        $r = ['tvd_al' => [0.0, 0.0], 'tvd_eql' => [0.0, 0.0]];
+        foreach (\App\Models\EcritureLigne::whereIn('ecriture_id', $ids)->get()->groupBy('ecriture_id') as $L) {
+            $tva = r3($L->filter(fn ($l) => str_starts_with($l->compte, '4366'))->sum(fn ($l) => $l->debit - $l->credit));
+            $immo = r3($L->filter(fn ($l) => str_starts_with($l->compte, '2'))->sum(fn ($l) => $l->debit - $l->credit));
+            $charges = r3($L->filter(fn ($l) => str_starts_with($l->compte, '6') && ! str_starts_with($l->compte, '6654'))->sum(fn ($l) => $l->debit - $l->credit));
+            $k = abs($immo) > abs($charges) ? 'tvd_eql' : 'tvd_al';
+            $r[$k] = [r3($r[$k][0] + ($k === 'tvd_eql' ? $immo : $charges)), r3($r[$k][1] + $tva)];
+        }
+        return $r;
+    }
+
     private function fillMen(Client $c, string $mo, Declaration $d): string
     {
         $from = $mo.'-01'; $to = Carbon::parse($from)->endOfMonth()->format('Y-m-d');
@@ -608,27 +639,33 @@ class DeclarationController extends Controller
         };
 
         // Chiffre d'affaires et TVA collectée
+        // Factures de vente validées (ventilées par taux) + écritures de ventes passées hors de ces factures (import Excel, saisie…) :
+        // chaque vente n'est comptée qu'une fois. La TVA est celle des factures (base majorée du FODEC), le FODEC va en rubrique 1.
         $ventes = FactureVente::where('client_id', $c->id)->where('statut', 'val')->whereDate('date', '>=', $from)->whereDate('date', '<=', $to)->get();
-        $ca = 0.0; $tvac = 0.0;
-        if ($ventes->count()) {
-            foreach ($ventes as $v) {
-                if ($v->tva_suspension) { $add('inf_vsusp', (float) $v->ht); $ca += (float) $v->ht; continue; }
-                foreach ($v->lignesSaisie() as $l) {
-                    $k = match ((int) round($l['tva_taux'])) { 7 => 'tva7', 13 => 'tva13', 19 => 'tva19', 0 => 'inf_caexo', default => 'tvax1' };
-                    if ($k === 'tvax1') { $f['tvax1']['t'] = $l['tva_taux']; $add($k, $l['ht'], $l['tva']); }
-                    else $add($k, $l['ht']);
-                    $ca += $l['ht']; $tvac += $l['tva'];
-                }
+        $ca = 0.0; $tvac = 0.0; $fodecV = 0.0; $baseFodec = 0.0;
+        foreach ($ventes as $v) {
+            if ($v->tva_suspension) { $add('inf_vsusp', (float) $v->ht); $ca += (float) $v->ht; continue; }
+            $lignes = $v->lignesSaisie();
+            $fod = (float) ($v->fodec ?? 0);
+            $htTaxable = array_sum(array_map(fn ($l) => $l['tva_taux'] > 0 ? (float) $l['ht'] : 0.0, $lignes));
+            if ($fod > 0) { $fodecV += $fod; $baseFodec += array_sum(array_column($lignes, 'ht')); }
+            foreach ($lignes as $l) {
+                $k = match ((int) round($l['tva_taux'])) { 7 => 'tva7', 13 => 'tva13', 19 => 'tva19', 0 => 'inf_caexo', default => 'tvax1' };
+                $partFodec = $fod > 0 && $htTaxable > 0 && $l['tva_taux'] > 0 ? r3($fod * $l['ht'] / $htTaxable) : 0.0;   // TVA assise sur HT + FODEC
+                if ($k === 'tvax1') $f['tvax1']['t'] = $l['tva_taux'];
+                if ($k === 'inf_caexo') $add($k, $l['ht']); else $add($k, r3($l['ht'] + $partFodec), $l['tva']);
+                $ca += $l['ht']; $tvac += $l['tva'];
             }
-            $timbres = $ventes->filter(fn ($v) => (float) $v->timbre > 0)->count();
-            if ($timbres) $add('tim4', $timbres);
-        } else {
-            $S = fn ($pre, $side) => Compta::somme($c->id, $from, $to, $pre, $side);
-            $ca = r3($S('70', 'credit') - $S('70', 'debit'));
-            $tvac = r3($S('4367', 'credit') - $S('4367', 'debit'));
-            $ratio = $ca > 0 ? $tvac / $ca * 100 : 0;
-            $k = abs($ratio - 19) < .6 ? 'tva19' : (abs($ratio - 13) < .6 ? 'tva13' : (abs($ratio - 7) < .6 ? 'tva7' : ($tvac == 0 && $ca > 0 ? 'inf_caexo' : 'tva19')));
-            if ($ca) $add($k, $ca);
+        }
+        $timbres = $ventes->filter(fn ($v) => (float) $v->timbre > 0)->count();
+        if ($timbres) $add('tim4', $timbres);
+        if ($fodecV > 0) $add('au1a', r3($baseFodec), r3($fodecV));
+        [$caE, $tvacE] = $this->ventesHorsFactures($c->id, $from, $to);
+        if (abs($caE) > 0.0005) {
+            $ratio = $caE > 0 ? $tvacE / $caE * 100 : 0;
+            $k = abs($ratio - 19) < .6 ? 'tva19' : (abs($ratio - 13) < .6 ? 'tva13' : (abs($ratio - 7) < .6 ? 'tva7' : ($tvacE == 0 && $caE > 0 ? 'inf_caexo' : 'tva19')));
+            $k === 'inf_caexo' ? $add($k, $caE) : $add($k, $caE, $tvacE);
+            $ca = r3($ca + $caE); $tvac = r3($tvac + $tvacE);
         }
         if ($ca > 0) $add('tcl_loc', r3($ca + $tvac));
 
@@ -655,6 +692,9 @@ class DeclarationController extends Controller
                 $nrs++;
             }
         }
+
+        // TVA déductible des écritures d'achat passées hors des factures reçues (import Excel, saisie par pièce…)
+        foreach ($this->achatsHorsFactures($c->id, $from, $to) as $k => [$base, $tva]) if (abs($tva) > 0.0005) $add($k, $base, $tva);
 
         // Paie du mois et paies spéciales (congé, 13ème mois…) déclarées avec ce mois
         $ps = Paie::where('client_id', $c->id)->where('mois', $mo)->where('statut', '!=', 'brouillon')->get();
@@ -700,7 +740,8 @@ class DeclarationController extends Controller
         }
 
         // Crédit de TVA du mois précédent
-        $prev = Declaration::where(['client_id' => $c->id, 'type' => 'men', 'periode' => Carbon::parse($from)->subMonth()->format('Y-m')])->first();
+        // (dernière déclaration mensuelle antérieure : un mois sans déclaration dans l'application ne fait pas perdre le crédit)
+        $prev = Declaration::where(['client_id' => $c->id, 'type' => 'men'])->where('periode', '<', $mo)->orderByDesc('periode')->first();
         $credit = $prev ? DeclarationMensuelle::calcul($prev->champs ?? [])['credit'] : 0;
         if ($credit > 0) $f['tva_prec'] = ['m' => $credit];
 

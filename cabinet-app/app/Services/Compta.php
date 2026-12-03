@@ -184,16 +184,24 @@ class Compta
         return ['g' => $g, 'P' => $P, 'tA' => $tA, 'tP' => $tP, 'n' => count($B)];
     }
 
-    /** Enregistre une écriture équilibrée. */
-    /** $entete : champs complémentaires de l'écriture (reference) ; une ligne peut porter son libellé et sa référence. */
+    /**
+     * Enregistre une écriture équilibrée (refusée sinon, ou si elle n'a aucun montant).
+     * $entete : champs complémentaires de l'écriture (reference) ; une ligne peut porter son libellé et sa référence.
+     */
     public static function passer(int $client, string $date, string $journal, string $libelle, array $lignes, ?string $source = null, ?int $user = null, array $entete = []): Ecriture
     {
+        $D = r3(array_sum(array_map(fn ($l) => r3($l['debit'] ?? 0), $lignes)));
+        $C = r3(array_sum(array_map(fn ($l) => r3($l['credit'] ?? 0), $lignes)));
+        if (abs($D - $C) > 0.0005) throw new \RuntimeException('Écriture « '.$libelle.' » déséquilibrée : débit '.n3($D).' ≠ crédit '.n3($C).'. Rien n’a été enregistré.');
+        if ($D == 0.0 && $C == 0.0) throw new \RuntimeException('Écriture « '.$libelle.' » sans montant : rien n’a été enregistré.');
         // Numéros de compte à la longueur choisie dans le paramétrage du dossier (401 → 401000…)
         $longueur = Saisie::longueur($client);
         // Aucune pièce avec un compte absent du plan comptable, ni hors de l'exercice en cours (saisie de la comptabilité)
         static::exigerComptes($lignes);
         \App\Support\Exercice::exiger($client, $date);
         return DB::transaction(function () use ($client, $date, $journal, $libelle, $lignes, $source, $user, $longueur, $entete) {
+            // Verrou d'écriture pris avant de lire le dernier n° de pièce : deux saisies simultanées n'obtiennent pas le même numéro
+            DB::table('ecritures')->where('id', 0)->update(['numero' => null]);
             $e = Ecriture::create(compact('date', 'journal', 'libelle', 'source') + ['client_id' => $client, 'valide_par' => $user] + array_intersect_key($entete, array_flip(['reference'])));
             foreach ($lignes as $l) {
                 if ((float) ($l['debit'] ?? 0) == 0 && (float) ($l['credit'] ?? 0) == 0) continue;

@@ -173,11 +173,20 @@ class PiecesRecuesController extends Controller
 
     // ---------- Reclassement, relecture, saisie manuelle ----------
 
+    /** Le module de destination de la pièce (Comptabilité, Paie, Immobilisations, GED) doit être ouvert à l'utilisateur. */
+    private function exigerModule(?string $type): void
+    {
+        if (! $type) return;
+        abort_unless(auth()->user()?->peutModule(TypesPieces::destination($type)), 403, 'Module « '.(TypesPieces::DESTINATIONS[TypesPieces::destination($type)] ?? '').' » non autorisé.');
+    }
+
     /** Change le type d'un document reçu (le client s'est trompé) et le traite à nouveau. */
     public function reclasser(Request $r, Document $document)
     {
         abort_unless($document->envoiClient() || $document->type_piece, 404);
         $d = $r->validate(['type_piece' => ['required', Rule::in(array_keys(TypesPieces::TYPES))], 'periode' => 'nullable|date_format:Y-m']);
+        $this->exigerModule($document->type_piece);
+        $this->exigerModule($d['type_piece']);
         TraitementPieces::recevoir($document, $d['type_piece'], $d['periode'] ?? $document->periode);
         return back()->with('ok', 'Document classé en « '.TypesPieces::libelle($d['type_piece']).' »'.(TypesPieces::destination($d['type_piece']) === 'ged' ? '.' : ' et envoyé au module '.TypesPieces::DESTINATIONS[TypesPieces::destination($d['type_piece'])].'.'));
     }
@@ -185,6 +194,7 @@ class PiecesRecuesController extends Controller
     public function relancer(Document $document)
     {
         abort_unless($document->type_piece && TypesPieces::destination($document->type_piece) !== 'ged', 404);
+        $this->exigerModule($document->type_piece);
         abort_if(in_array($document->traitement, ['propose', 'importe'], true) && ! empty($document->resultat), 422, 'Ce document a déjà été traité : rejetez d’abord ses propositions.');
         TraitementPieces::recevoir($document, $document->type_piece, $document->periode);
         return back()->with('ok', 'Nouvelle lecture demandée : le résultat apparaît dans une minute environ.');
@@ -194,6 +204,7 @@ class PiecesRecuesController extends Controller
     public function saisi(Document $document)
     {
         abort_unless($document->type_piece, 404);
+        $this->exigerModule($document->type_piece);
         TraitementPieces::etat($document, 'importe', 'Saisi manuellement par '.auth()->user()->name.'.', (array) $document->resultat);
         return back()->with('ok', 'Document marqué comme saisi.');
     }

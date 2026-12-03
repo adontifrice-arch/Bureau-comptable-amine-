@@ -25,6 +25,10 @@ class EspaceClient
             Auth::guard('client')->logout();
             return redirect()->route('espace.login')->with('err', 'Votre accès à l’espace client a été désactivé. Contactez le cabinet.');
         }
+        if (! \App\Support\SessionMotDePasse::valide('client', $u)) {             // mot de passe changé ailleurs : reconnexion
+            Auth::guard('client')->logout();
+            return redirect()->route('espace.login')->with('err', 'Le mot de passe de ce compte a été modifié : reconnectez-vous.');
+        }
         return CabinetCourant::pour($u->cabinet_id, function () use ($request, $next, $client) {
             $request->attributes->set('client', $client);
             return $next($request);

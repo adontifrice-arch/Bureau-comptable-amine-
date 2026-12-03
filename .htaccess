@@ -1,0 +1,5 @@
+# Sécurité : le vhost Laragon (cabinet.test) publie la racine du dépôt.
+# Rien n'y est servi (.env, base SQLite, .git, sauvegardes, archives) sauf le dossier public de l'application,
+# qui se rouvre lui-même (cabinet-app/public/.htaccess). L'application se lance par demarrer.bat (php artisan serve).
+Require all denied
+Options -Indexes

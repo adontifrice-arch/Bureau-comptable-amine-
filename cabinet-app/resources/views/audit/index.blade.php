@@ -62,7 +62,7 @@
                 <details class="card group" @if($loop->first) open @endif>
                     <summary class="flex cursor-pointer list-none items-center justify-between px-5 py-4"><span class="font-semibold">{{ $cy['t'] }}</span><span class="flex items-center gap-2">@if($co + $cn)<span class="{{ $co / ($co + $cn) >= .8 ? 'badge-green' : ($co / ($co + $cn) >= .6 ? 'badge-amber' : 'badge-red') }}">{{ round($co / ($co + $cn) * 100) }} %</span>@endif<x-icon name="chevron-right" class="h-4 w-4 transition group-open:rotate-90"/></span></summary>
                     @foreach($cy['q'] as [$id, $txt])
-                        <div class="grid gap-2 border-t border-slate-100 px-5 py-3 md:grid-cols-12 md:items-center dark:border-slate-800" x-data="{ a: '{{ $A[$id]['a'] ?? '' }}' }">
+                        <div class="grid gap-2 border-t border-slate-100 px-5 py-3 md:grid-cols-12 md:items-center dark:border-slate-800" x-data="{ a: @js(in_array($A[$id]['a'] ?? '', ['O', 'N', 'S'], true) ? $A[$id]['a'] : '') }">
                             <div class="text-sm md:col-span-6">{{ $txt }}</div>
                             <div class="flex gap-1 md:col-span-3"><input type="hidden" name="q[{{ $id }}][a]" :value="a">
                                 @foreach(['O' => ['Oui', 'bg-emerald-600'], 'N' => ['Non', 'bg-rose-600'], 'S' => ['S.O.', 'bg-slate-500']] as $k => [$l, $c])<button type="button" @click="a = a === '{{ $k }}' ? '' : '{{ $k }}'" class="rounded-lg border px-3 py-1 text-xs font-semibold" :class="a === '{{ $k }}' ? '{{ $c }} border-transparent text-white' : 'border-slate-200 text-slate-600 dark:border-slate-700'">{{ $l }}</button>@endforeach
@@ -168,7 +168,7 @@
                     <form method="POST" action="{{ route('audit.rapport', $m) }}" x-data @submit="$refs.h.value = $refs.ed.innerHTML">@csrf <input type="hidden" name="html" x-ref="h">
                         <div class="mb-3 flex flex-wrap gap-1">@foreach([['bold','G'],['italic','I'],['underline','S'],['insertUnorderedList','• Liste'],['justifyCenter','Centrer'],['justifyFull','Justifier']] as [$c, $l])<button type="button" class="btn-secondary btn-sm" onmousedown="event.preventDefault(); document.execCommand('{{ $c }}')">{{ $l }}</button>@endforeach
                             <span class="flex-1"></span><a href="{{ route('audit.rapport.print', $m) }}" class="btn-secondary btn-sm"><x-icon name="printer" class="h-3.5 w-3.5"/> Imprimer</a><button class="btn-primary btn-sm">Enregistrer</button></div>
-                        <div id="rp-ed" x-ref="ed" contenteditable="true" class="prose-doc min-h-96 rounded-xl border border-slate-200 bg-white p-8 shadow-sm focus:outline-none focus:ring-4 focus:ring-brand-500/10">{!! $R['html'] !!}</div>
+                        <div id="rp-ed" x-ref="ed" contenteditable="true" class="prose-doc min-h-96 rounded-xl border border-slate-200 bg-white p-8 shadow-sm focus:outline-none focus:ring-4 focus:ring-brand-500/10">{!! \App\Services\Actes\HtmlActe::nettoyer((string) $R['html']) !!}</div>
                     </form>
                 @else <div class="card"><x-empty icon="file-text" title="Aucun projet de rapport">Choisissez l’opinion puis générez le projet.</x-empty></div> @endif
             </div>

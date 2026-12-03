@@ -176,6 +176,7 @@ class LiasseController extends Controller
                 if ($z->open($f->getRealPath()) !== true) continue;
                 for ($i = 0; $i < $z->numFiles; $i++) {
                     $nom = $z->getNameIndex($i);
+                    if (($z->statIndex($i)['size'] ?? 0) > 2 * 1024 * 1024) continue;          // un schéma ne dépasse pas 2 Mo (archive « bombe »)
                     if (str_ends_with(strtolower($nom), '.xsd')) $garder($nom, (string) $z->getFromIndex($i));
                 }
                 $z->close();

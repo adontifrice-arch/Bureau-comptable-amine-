@@ -124,7 +124,7 @@ class GrandLivreGeneral
 
         $ws->setCellValue('A1', 'GRAND LIVRE GÉNÉRAL '.$annee);
         $ws->getStyle('A1')->getFont()->setSize(14)->setBold(true);
-        $ws->setCellValue('A2', $c->nom.($c->matricule_fiscal ? ' · MF '.$c->matricule_fiscal : '').' — du 01/01/'.$annee.' au 31/12/'.$annee.' — '.$plage);
+        $ws->setCellValueExplicit('A2', (string) ($c->nom.($c->matricule_fiscal ? ' · MF '.$c->matricule_fiscal : '').' — du 01/01/'.$annee.' au 31/12/'.$annee.' — '.$plage), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
         $ws->getStyle('A2')->getFont()->setItalic(true);
 
         $r = 4;
@@ -137,15 +137,15 @@ class GrandLivreGeneral
         foreach ($G['comptes'] as $x) {
             $r++;
             $ws->setCellValueExplicit("A$r", $x['compte'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
-            $ws->setCellValue("C$r", $x['libelle']);
+            $ws->setCellValueExplicit("C$r", (string) $x['libelle'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);      // texte : jamais une formule
             $ws->getStyle("A$r:G$r")->getFont()->setBold(true);
             $ws->getStyle("A$r:G$r")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F1F5F9');
             foreach ($x['lignes'] as $l) {
                 $r++;
                 $ws->setCellValue("A$r", \PhpOffice\PhpSpreadsheet\Shared\Date::PHPToExcel($l['date']));
-                $ws->setCellValue("B$r", $l['journal']);
-                $ws->setCellValue("C$r", $l['libelle']);
-                $ws->setCellValue("D$r", $l['lettre']);
+                $ws->setCellValueExplicit("B$r", (string) $l['journal'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                $ws->setCellValueExplicit("C$r", (string) $l['libelle'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                $ws->setCellValueExplicit("D$r", (string) $l['lettre'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
                 $ws->setCellValue("E$r", $l['debit'] ?: null);
                 $ws->setCellValue("F$r", $l['credit'] ?: null);
                 $ws->setCellValue("G$r", $l['solde']);

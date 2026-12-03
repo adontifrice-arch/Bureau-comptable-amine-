@@ -341,10 +341,13 @@ class LiasseFiscale
 
     // ---------- Validation ----------
 
-    /** Dossier des schémas XSD officiels (F6001_2015.xsd…, Entete.xsd, Typescommuns.xsd), déposés depuis l'écran. */
+    /**
+     * Dossier des schémas XSD officiels (F6001_2015.xsd…, Entete.xsd, Typescommuns.xsd), déposés depuis l'écran :
+     * un dossier par cabinet, pour qu'un cabinet ne puisse pas fausser la validation des autres.
+     */
     public static function dossierXsd(): string
     {
-        return config('liasse.xsd_dir') ?: storage_path('app/liasse-xsd');
+        return config('liasse.xsd_dir') ?: storage_path('app/liasse-xsd/'.(int) \App\Support\CabinetCourant::id());
     }
 
     /** Nom du schéma officiel d'un document : l'état de flux F6004 suit le modèle autorisé (F6004-MODELE-AUT.xsd). */

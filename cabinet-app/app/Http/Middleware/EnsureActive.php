@@ -16,6 +16,12 @@ class EnsureActive
             Auth::logout();
             return redirect()->route('login')->with('err', $message);
         }
+        // Mot de passe changé depuis l'ouverture de cette session (sur un autre appareil) : reconnexion exigée
+        if ($request->user() && ! \App\Support\SessionMotDePasse::valide('web', $request->user())) {
+            Auth::logout();
+            $request->session()->invalidate();
+            return redirect()->route('login')->with('err', 'Le mot de passe de ce compte a été modifié : reconnectez-vous.');
+        }
         // À l'entrée de chaque mois : échéances fiscales et sociales du mois (une fois par mois et par cabinet)
         if ($request->user()) {
             try { \App\Services\EcheancesFiscales::entreeDuMois(); } catch (\Throwable $e) { report($e); }

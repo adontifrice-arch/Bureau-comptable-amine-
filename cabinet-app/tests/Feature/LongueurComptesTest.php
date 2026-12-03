@@ -62,10 +62,14 @@ class LongueurComptesTest extends TestCase
         $e = Ecriture::where('source', 'fr:'.$f->id)->sole();
         $this->assertSame(['606200', '436600', '665400', '401000'], $this->comptes($e));
 
-        // Modification de l'écriture : comptes saisis courts, enregistrés à 6 chiffres
+        // L'écriture d'une facture ne se modifie pas directement (elle se désynchroniserait de la facture)
         $this->put(route('compta.ecritures.update', $e), ['date' => '2026-03-10', 'journal' => 'ACH', 'libelle' => 'STEG',
+            'lignes' => [['compte' => '6062', 'debit' => 120], ['compte' => '401', 'credit' => 120]]])->assertSessionHas('err');
+        // Modification d'une écriture manuelle : comptes saisis courts, enregistrés à 6 chiffres
+        $m = Compta::passer($this->client->id, '2026-03-10', 'ACH', 'STEG', [['compte' => '6062', 'debit' => 100], ['compte' => '401', 'credit' => 100]]);
+        $this->put(route('compta.ecritures.update', $m), ['date' => '2026-03-10', 'journal' => 'ACH', 'libelle' => 'STEG',
             'lignes' => [['compte' => '6062', 'debit' => 120], ['compte' => '401', 'credit' => 120]]])->assertSessionHas('ok');
-        $this->assertSame(['606200', '401000'], $this->comptes($e));
+        $this->assertSame(['606200', '401000'], $this->comptes($m));
 
         // Écriture manuelle à 8 chiffres
         $this->parametrer(8);

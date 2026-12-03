@@ -101,6 +101,7 @@ class PaieEmployeController extends Controller
 
     public function documentDestroy(SalarieDocument $document)
     {
+        abort_unless($document->salarie, 404);                                        // salarié d'un dossier autorisé seulement
         Storage::delete($document->chemin);
         $document->delete();
         return back()->with('ok', 'Pièce jointe supprimée.');

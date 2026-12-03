@@ -90,7 +90,7 @@ class PlanComptableTest extends TestCase
             ['compte' => '640', 'debit' => 3000], ['compte' => '6654', 'debit' => 100], ['compte' => '6811', 'debit' => 500],
             ['compte' => '6511', 'debit' => 200], ['compte' => '756', 'credit' => 50],
             ['compte' => '67', 'debit' => 400], ['compte' => '77', 'credit' => 150],
-            ['compte' => '532', 'credit' => 3950],
+            ['compte' => '532', 'credit' => 4000],                    // écriture équilibrée (14 200 = 14 200)
         ]);
         $P = Compta::etats($this->client->id, 2026)['P'];
 

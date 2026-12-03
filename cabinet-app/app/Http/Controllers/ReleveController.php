@@ -99,6 +99,8 @@ class ReleveController extends Controller
                 $n = 0;
                 DB::transaction(function () use ($aPasser, &$n) {
                     foreach ($aPasser->filter(fn ($l) => $l->compte && ! $l->sens_incertain) as $l) {
+                        // Ligne réservée atomiquement (« att » → « cpt ») : jamais comptabilisée deux fois (double clic, deux onglets)
+                        if (! ReleveLigne::whereKey($l->id)->where('statut', 'att')->update(['statut' => 'cpt'])) continue;
                         $e = Compta::passer($l->client_id, $l->date->format('Y-m-d'), $l->releve->journal ?: 'BQ', $l->libelle, $l->lignesEcriture($l->releve->compte_banque ?: '532'), 'rb:'.$l->id, auth()->id());
                         $l->update(['statut' => 'cpt', 'ecriture_id' => $e->id]);
                         $n++;

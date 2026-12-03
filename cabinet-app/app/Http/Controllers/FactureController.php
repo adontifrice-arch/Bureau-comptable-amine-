@@ -185,7 +185,7 @@ class FactureController extends Controller
         $out = "\xEF\xBB\xBF".implode(';', ['Date', 'Facture n°', 'Client', 'Matricule fiscal', 'Compte comptable', 'Total HT', 'TVA', 'Droit de timbre', 'TTC', 'Statut', 'Retenue à la source'])."\r\n";
         foreach ($rows as $x) {
             $f = $x['f'];
-            $out .= implode(';', [dfr($f->date), $f->numero, '"'.str_replace('"', '""', $f->client->nom).'"', $f->client->matricule_fiscal, $f->client->compte_comptable,
+            $out .= implode(';', [dfr($f->date), csv_q($f->numero), csv_q($f->client->nom), csv_q($f->client->matricule_fiscal), csv_q($f->client->compte_comptable),
                 $n($x['ht']), $n($x['tva']), $n($x['timbre']), $n($x['ttc']), $f->statutLibelle()[0], $f->retenue_source ? 'Oui' : 'Non'])."\r\n";
         }
         return response($out, 200, ['Content-Type' => 'text/csv; charset=UTF-8', 'Content-Disposition' => "attachment; filename=\"chiffre-affaires_{$from}_{$to}.csv\""]);

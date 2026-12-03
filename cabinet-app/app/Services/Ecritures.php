@@ -25,6 +25,9 @@ class Ecritures
         return $u !== null && ($u->estChef() || (bool) $u->droit_ecritures);
     }
 
+    /** Sources d'écritures liées à une pièce de l'application (modifiables seulement par la pièce elle-même). */
+    public const SOURCES_PIECES = ['fr', 'fv', 'paie', 'rb', 'pret', 'immo', 'amo'];
+
     /** [type, id] de la pièce d'origine (« fr:12 » → ['fr', '12']). */
     private static function source(Ecriture $e): array
     {
@@ -33,6 +36,7 @@ class Ecritures
 
     public static function supprimer(Ecriture $e, User $u, ?string $motif = null): void
     {
+        \App\Support\Exercice::exiger($e->client_id, $e->date);                  // pièce de l'exercice en cours seulement
         DB::transaction(function () use ($e, $u, $motif) {
             [$type, $id] = self::source($e);
             match ($type) {
@@ -51,6 +55,7 @@ class Ecritures
     public static function restaurer(Ecriture $e): void
     {
         if (! $e->trashed()) return;
+        \App\Support\Exercice::exiger($e->client_id, $e->date);
         [$type, $id] = self::source($e);
         if ($e->source && Ecriture::where('client_id', $e->client_id)->where('source', $e->source)->exists()) {
             throw new RuntimeException('La pièce d’origine a été comptabilisée à nouveau depuis la suppression : restaurer cette écriture la compterait deux fois.');
@@ -77,7 +82,13 @@ class Ecritures
                 // Libellé et référence de ligne (saisie par pièce) : conservés tels quels lorsqu'ils ne sont pas transmis.
                 + array_intersect_key($l, array_flip(['libelle', 'reference'])))->values();
         if ($lignes->count() < 2) throw new RuntimeException('Saisissez au moins deux lignes.');
-        \App\Support\Exercice::exiger($e->client_id, $d['date']);
+        // Pièce comptabilisée depuis une facture, une paie, un relevé… : la modifier la désynchroniserait de sa pièce (et des déclarations)
+        [$type] = self::source($e);
+        if (in_array($type, self::SOURCES_PIECES, true)) {
+            throw new RuntimeException('Cette écriture vient d’une pièce (facture, paie, relevé, prêt, immobilisation) : supprimez-la, corrigez la pièce puis validez-la de nouveau.');
+        }
+        \App\Support\Exercice::exiger($e->client_id, $e->date);                  // ni sortir une pièce d'un autre exercice…
+        \App\Support\Exercice::exiger($e->client_id, $d['date']);                // … ni l'y faire entrer
         // Comptes contrôlés tels que saisis (avant complément par des zéros)
         Compta::exigerComptes(collect($d['lignes'])->all());
         if (abs($lignes->sum('debit') - $lignes->sum('credit')) > 0.0005) {

@@ -118,7 +118,7 @@ class RneController extends Controller
         $f = $r->file('fichier');
         $pieces = (array) $depot->pieces;
         $doc = $this->classer($client, $exercice, $piece, (string) file_get_contents($f->getRealPath()), $pieces[$piece] ?? null,
-            strtolower($f->getClientOriginalExtension()) ?: 'pdf', $f->getMimeType());
+            self::extension($f), $f->getMimeType());
         $pieces[$piece] = $doc->id;
         $depot->update(['pieces' => $pieces]);
         $this->log('RNE : '.DepotRne::PIECES[$piece][0].' '.$exercice.' importé', $client->id);
@@ -185,5 +185,12 @@ class RneController extends Controller
         $categorie = match ($piece) { 'associes' => 'Liste des associés', 'pv_ago' => 'PV d’AGO', 'rapport_cac' => 'États financiers et déclarations', default => 'États financiers et déclarations' };
         return Document::create(['client_id' => $client->id, 'categorie' => $categorie, 'nom' => Str::ascii($lib).' '.$exercice.' - '.Str::ascii($client->nom).'.'.$ext,
             'chemin' => $chemin, 'taille' => strlen($contenu), 'mime' => $mime, 'date' => now(), 'description' => self::DESCRIPTION.' '.$exercice.' : '.$lib, 'user_id' => auth()->id()]);
+    }
+
+    /** Extension déduite du contenu (jamais celle choisie par l'expéditeur) : pdf, jpg ou png. */
+    private static function extension(\Illuminate\Http\UploadedFile $f): string
+    {
+        $e = strtolower((string) $f->guessExtension());
+        return match ($e) { 'jpeg', 'jpg' => 'jpg', 'png' => 'png', default => 'pdf' };
     }
 }

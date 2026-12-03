@@ -440,7 +440,7 @@ class ImportJournal
             if (self::ignorer($row)) continue;
             $d = self::montant($row, $cols, 'debit'); $c = self::montant($row, $cols, 'credit');
             $cp = self::compte($row, $cols, 'compte');
-            if (! $d && ! $c && $cp === '') continue;
+            if (! $d && ! $c) continue;                                          // ligne sans montant : ignorée (jamais d'écriture vide)
             if ($cp === '' || ! ctype_digit($cp)) { $erreurs[] = 'Ligne '.$n.' : compte absent ou invalide.'; continue; }
             if ($d < 0 || $c < 0) [$d, $c] = [max($d, 0) + max(-$c, 0), max($c, 0) + max(-$d, 0)];
             $piece = self::texte($row, $cols, 'piece');

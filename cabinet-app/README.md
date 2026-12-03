@@ -40,7 +40,7 @@ Puis ouvrir http://127.0.0.1:8000
 
 La base SQLite (`database/database.sqlite`) est livrée avec un jeu de démonstration.
 
-**Comptes de démonstration** (mot de passe `Cabinet2026!`) :
+**Comptes de démonstration** : leur mot de passe est celui de `SEED_PASSWORD` dans le `.env` au moment du `db:seed` ; sans cette variable, un mot de passe aléatoire est généré et affiché une seule fois. Aucun mot de passe n'est écrit dans le dépôt :
 - `admin@cabinet.tn` — chef comptable
 - `collaborateur@cabinet.tn` — collaborateur
 - `client@cabinet.tn` — espace client de démonstration (Boulangerie Dupain), sur http://127.0.0.1:8000/espace-client
