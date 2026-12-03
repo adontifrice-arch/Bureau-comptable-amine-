@@ -97,7 +97,11 @@
                     @php $regI = $s ? \App\Services\PaieCalc::regulIrpp($s, $P) : false; $regP = $s ? \App\Services\PaieCalc::regulPrimes($s, $P) : false; @endphp
                     <td class="text-center"><input type="hidden" name="regul[{{ $id }}][irpp]" value="0" @disabled($lock)><input type="checkbox" name="regul[{{ $id }}][irpp]" value="1" @checked($regI) @disabled($lock)></td>
                     <td class="text-center"><input type="hidden" name="regul[{{ $id }}][primes]" value="0" @disabled($lock)><input type="checkbox" name="regul[{{ $id }}][primes]" value="1" @checked($regP) @disabled($lock)></td>
-                    <td class="num font-semibold text-emerald-700 dark:text-emerald-400">{{ n3($x['net']) }}</td>
+                    @if((float) $x['net'] < -0.0005)
+                        <td class="num font-semibold text-red-600 dark:text-red-400" title="Net négatif : les retenues dépassent le salaire du mois"><x-icon name="alert" class="mr-1 inline h-3.5 w-3.5"/>{{ n3($x['net']) }}</td>
+                    @else
+                        <td class="num font-semibold text-emerald-700 dark:text-emerald-400">{{ n3($x['net']) }}</td>
+                    @endif
                     <td class="num">{{ n3($x['brut']) }}</td>
                     <td class="num">{{ n3($x['base']) }}@if($horaire)<div class="text-[10px] text-slate-400">horaire</div>@endif</td>
                     <td class="num text-slate-500">{{ n3($x['taux_h'] ?? 0) }}</td>
@@ -176,6 +180,7 @@
 </div>
 
 @if(count($R))
+    <div class="mt-6">@include('paie._alerte_net', ['R' => $R])</div>
     <div class="mt-6 grid gap-4 sm:grid-cols-4">
         <x-stat label="Masse salariale brute" :value="tnd($T['brut'], true, 0)" icon="wallet"/>
         <x-stat label="Net à payer" :value="tnd($T['net'], true, 0)" icon="check" tone="green"/>

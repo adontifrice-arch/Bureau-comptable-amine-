@@ -45,7 +45,22 @@ class PaieMenuPaieTest extends TestCase
         $this->get(route('paie.index', ['tab' => 'variable', 'mois' => '2026-10']))->assertOk()->assertSee('Saisie des éléments variables');
     }
 
-    public function test_saisie_paie_jours_du_mois_conges_feries_et_acompte(): void
+    public function test_alerte_net_negatif_sur_le_bulletin_et_la_saisie(): void
+    {
+        // Karim : 2 jours seulement et un acompte de 900 → retenues supérieures au salaire
+        $this->post(route('paie.calcul'), ['mois' => '2026-10', 'parties' => ['saisie'],
+            'pointage' => [$this->karim->id => ['jours' => 2, 'acompte' => 900]], 'primes' => []])->assertRedirect();
+        $R = collect(\App\Services\PaieCalc::mois($this->client, '2026-10'))->keyBy('nom');
+        $this->assertLessThan(0, $R['Karim']['net']);
+        $this->assertGreaterThan(0, $R['Amel']['net']);
+        foreach (['a4', 'a5'] as $f) {
+            $this->get(route('paie.bulletins', ['mois' => '2026-10', 'format' => $f]))->assertOk()
+                ->assertSee('Net à payer négatif')->assertSee('Karim — net', false);
+        }
+        $this->get(route('paie.index', ['mois' => '2026-10']))->assertOk()->assertSee('Net à payer négatif');
+    }
+
+        public function test_saisie_paie_jours_du_mois_conges_feries_et_acompte(): void
     {
         $this->post(route('paie.calcul'), ['mois' => '2026-10', 'parties' => ['saisie'], 'jours_ouvrables' => 25, 'jours_feries' => 1, 'heures_jour' => 8, 'heures_ouvrables' => 200,
             'pointage' => [$this->karim->id => ['jours' => 20, 'conge' => 2, 'acompte' => 100]], 'primes' => []])->assertRedirect();
