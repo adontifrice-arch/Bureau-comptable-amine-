@@ -47,6 +47,8 @@ La base SQLite (`database/database.sqlite`) est livrée avec un jeu de démonstr
 
 Pensez à changer ces mots de passe (Paramètres → Mon compte).
 
+**Inscription** : l'inscription libre est fermée. Les collaborateurs s'inscrivent par le lien d'invitation du cabinet (Paramètres → Utilisateurs), leur compte étant validé par un chef. Un nouveau cabinet se crée par `php artisan cabinet:creer "Nom du cabinet" chef@exemple.tn "Nom du chef"` (mot de passe provisoire affiché une fois). Pour rouvrir l'inscription libre : `INSCRIPTION_LIBRE=true` dans `.env`.
+
 ### Utilisateurs, droits et sauvegardes (Paramètres, chef comptable)
 
 Le menu **Paramètres** n’apparaît qu’au chef comptable (un collaborateur garde « Mon compte » dans le menu de son avatar).

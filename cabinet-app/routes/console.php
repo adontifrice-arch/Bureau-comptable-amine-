@@ -16,6 +16,19 @@ Artisan::command('echeances:generer {--mois= : mois au format AAAA-MM (par défa
     }
 })->purpose('Génère les échéances fiscales et sociales du mois');
 
+// Nouveau cabinet et son chef comptable (l'inscription libre est fermée)
+Artisan::command('cabinet:creer {nom : nom du cabinet} {email : e-mail du chef comptable} {chef : nom du chef comptable}', function () {
+    if (\App\Models\User::where('email', $this->argument('email'))->exists()) { $this->error('Cette adresse e-mail a déjà un compte.'); return 1; }
+    $mdp = \Illuminate\Support\Str::password(16);
+    \Illuminate\Support\Facades\DB::transaction(function () use ($mdp) {
+        $cabinet = \App\Models\Cabinet::creer($this->argument('nom'));
+        \App\Models\User::create(['cabinet_id' => $cabinet->id, 'name' => $this->argument('chef'), 'email' => $this->argument('email'),
+            'password' => $mdp, 'role' => 'chef', 'status' => 'active']);
+    });
+    $this->info('Cabinet « '.$this->argument('nom').' » créé. Chef : '.$this->argument('email'));
+    $this->warn('Mot de passe provisoire (à changer à la première connexion, il ne sera plus affiché) : '.$mdp);
+})->purpose('Crée un cabinet et son chef comptable');
+
 \Illuminate\Support\Facades\Schedule::command('echeances:generer')->monthlyOn(1, '06:00');
 
 // Sauvegardes automatiques programmées dans Paramètres → Sauvegardes (vérifiées chaque minute, chaque cabinet)

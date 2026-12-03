@@ -16,6 +16,14 @@ return [
     'name' => env('APP_NAME', 'Laravel'),
 
     /*
+    | Inscription libre (/inscription sans invitation : crée un cabinet dont on devient chef).
+    | Fermée par défaut : ouverte seulement à la première installation (aucun cabinet) ou si INSCRIPTION_LIBRE=true.
+    | Les collaborateurs s'inscrivent par le lien d'invitation du cabinet ; un nouveau cabinet se crée par
+    | « php artisan cabinet:creer ».
+    */
+    'inscription_libre' => (bool) env('INSCRIPTION_LIBRE', false),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Environment
     |--------------------------------------------------------------------------
