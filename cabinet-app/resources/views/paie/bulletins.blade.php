@@ -35,6 +35,7 @@
         <button onclick="window.print()" class="btn-primary"><x-icon name="printer" class="h-4 w-4"/> Imprimer / PDF</button>
     </x-page-header></div>
 
+    @include('paie._alerte_net', ['R' => $R])
     @if(! count($R))
         <div class="card"><x-empty title="Aucun bulletin pour cette sélection"/></div>
     @elseif($double)
@@ -65,10 +66,12 @@
         @endforeach
     @elseif($format === 'a5')
         @foreach($R as $x)
+            @include('paie._alerte_net', ['x' => $x])
             <div class="apercu-a5 mb-8 break-after-page"><div class="feuille-a5 mx-auto">@include('paie._bulletin_a5', ['x' => $x, 's' => $S[$x['salarie_id']] ?? null, 'variante' => ''])</div></div>
         @endforeach
     @else
         @foreach($R as $x)
+        @include('paie._alerte_net', ['x' => $x])
         <div class="mb-8 break-after-page">
         <x-doc-sheet titre="BULLETIN DE PAIE" :numero="null">
             <div class="mb-6 grid grid-cols-2 gap-6 rounded-lg bg-slate-50 p-4">
