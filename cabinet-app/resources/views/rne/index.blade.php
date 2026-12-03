@@ -61,6 +61,17 @@
                                 <input type="file" name="fichier" accept=".pdf,.jpg,.jpeg,.png" required class="input-sm w-52">
                                 <button class="btn-secondary btn-sm"><x-icon name="upload" class="h-3.5 w-3.5"/> {{ $doc ? 'Remplacer' : 'Importer' }}</button></form>
                         @endif
+                        @if($k === 'associes')
+                            <div class="flex w-full flex-wrap items-center gap-2 pl-8 text-xs">
+                                <span class="text-slate-500">Liste générée d’après la fiche client :</span>
+                                <a href="{{ route('rne.associes', [$client, 'apercu', 'exercice' => $exercice]) }}" target="_blank" class="btn-secondary btn-sm"><x-icon name="eye" class="h-3.5 w-3.5"/> Aperçu</a>
+                                <a href="{{ route('rne.associes', [$client, 'apercu', 'exercice' => $exercice, 'imprimer' => 1]) }}" target="_blank" class="btn-secondary btn-sm"><x-icon name="printer" class="h-3.5 w-3.5"/> Imprimer</a>
+                                <a href="{{ route('rne.associes', [$client, 'pdf']) }}" class="btn-secondary btn-sm"><x-icon name="download" class="h-3.5 w-3.5"/> PDF</a>
+                                <a href="{{ route('rne.associes', [$client, 'docx']) }}" class="btn-secondary btn-sm"><x-icon name="download" class="h-3.5 w-3.5"/> Word</a>
+                                <a href="{{ route('rne.associes', [$client, 'xlsx']) }}" class="btn-secondary btn-sm"><x-icon name="download" class="h-3.5 w-3.5"/> Excel</a>
+                                <a href="{{ route('clients.edit', $client) }}" class="text-brand-700 hover:underline">Modifier les associés</a>
+                            </div>
+                        @endif
                         @if($genere && in_array($k, ['bilan', 'resultat', 'flux', 'notes'], true))
                             <a href="{{ route('liasse.etats-financiers', ['client' => $client->id, 'annee' => $exercice, 'partie' => $k]) }}" target="_blank" class="text-xs font-medium text-brand-700 hover:underline">Aperçu</a>
                         @endif

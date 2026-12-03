@@ -63,6 +63,28 @@ class RneTest extends TestCase
         $zip->close();
     }
 
+    public function test_liste_des_associes_apercu_impression_et_exports(): void
+    {
+        $this->get(route('rne.index', ['exercice' => 2025]))->assertOk()
+            ->assertSee(route('rne.associes', [$this->client, 'apercu', 'exercice' => 2025]), false)->assertSee(route('rne.associes', [$this->client, 'docx']), false);
+
+        $this->get(route('rne.associes', [$this->client, 'apercu', 'exercice' => 2025]))->assertOk()
+            ->assertSee('TABLEAU DES ASSOCIES/ACTIONNAIRES')->assertSee('KARIM BEN SALAH')->assertSee('01234567')->assertSee('1234567A')
+            ->assertSee('Imprimer')->assertDontSee('window.print());', false);
+        $this->get(route('rne.associes', [$this->client, 'apercu', 'imprimer' => 1]))->assertOk()->assertSee('window.print());', false);
+
+        $this->get(route('rne.associes', [$this->client, 'pdf']))->assertOk()->assertDownload('Liste des associes - Alpha SARL.pdf');
+        $this->get(route('rne.associes', [$this->client, 'xlsx']))->assertOk()->assertDownload('Liste des associes - Alpha SARL.xlsx');
+        $r = $this->get(route('rne.associes', [$this->client, 'docx']))->assertOk()->assertDownload('Liste des associes - Alpha SARL.docx');
+        $xml = (new \ZipArchive());
+        $xml->open($r->baseResponse->getFile()->getPathname());
+        $doc = $xml->getFromName('word/document.xml');
+        $this->assertStringContainsString('TABLEAU DES ASSOCIES/ACTIONNAIRES', $doc);
+        $this->assertStringContainsString('KARIM BEN SALAH', $doc);
+        $this->assertStringContainsString('PARTS EN NUMERAIRES', $doc);
+        $this->get(route('rne.associes', [$this->client, 'odt']))->assertNotFound();
+    }
+
     public function test_les_parties_des_etats_financiers_sont_separees(): void
     {
         $bilan = $this->get(route('liasse.etats-financiers', ['annee' => 2025, 'partie' => 'bilan']))->assertOk();

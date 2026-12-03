@@ -16,9 +16,27 @@
     td.n { text-align: right; white-space: nowrap; }
     tr.total td { font-weight: bold; }
     .pied { margin-top: 10px; font-size: 8px; color: #555; }
+    @if(! empty($apercu))
+    body { background: #f1f5f9; margin: 0; padding: 0 0 30px; font-size: 12px; }
+    .barre { position: sticky; top: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: #0f172a; color: #fff; font-family: system-ui, sans-serif; font-size: 13px; }
+    .barre b { margin-right: auto; }
+    .barre a, .barre button { border: 0; border-radius: 6px; padding: 6px 12px; background: #fff; color: #0f172a; font: inherit; text-decoration: none; cursor: pointer; }
+    .barre .p { background: #2563eb; color: #fff; }
+    .feuille { box-sizing: border-box; width: 297mm; max-width: calc(100% - 32px); min-height: 210mm; margin: 20px auto; padding: 14mm 12mm; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.15); overflow-x: auto; }
+    .vide { padding: 20px; border: 1px dashed #94a3b8; color: #475569; text-align: center; }
+    @media print { @page { size: A4 landscape; margin: 14mm 12mm; } body { background: #fff; padding: 0; font-size: 9.5px; } .barre { display: none; } .feuille { width: auto; max-width: none; min-height: 0; margin: 0; padding: 0; box-shadow: none; } }
+    @endif
 </style>
 </head>
 <body>
+@if(! empty($apercu))
+    <div class="barre"><b>Aperçu · Liste des associés · {{ $client->nom }}</b>
+        <button type="button" class="p" onclick="window.print()">Imprimer</button>
+        @foreach(['pdf' => 'PDF', 'docx' => 'Word', 'xlsx' => 'Excel'] as $f => $lib)<a href="{{ $exporter($f) }}">{{ $lib }}</a>@endforeach
+        @if(! empty($retour))<a href="{{ $retour }}">Retour</a>@endif
+    </div>
+    <div class="feuille">
+@endif
     <h1>TABLEAU DES ASSOCIES/ACTIONNAIRES</h1>
     <p class="ligne">IDENTIFIANT UNIQUE : {{ $identifiant }} &nbsp;&nbsp; {{ mb_strtoupper($client->nom) }}</p>
     <p class="ligne2"><span>CAPITAL SOCIAL : {{ $client->capital > 0 ? number_format((float) $client->capital, 3, ',', ' ') : '' }}</span>
@@ -51,6 +69,8 @@
         @endif
         </tbody>
     </table>
+    @if(! empty($apercu) && ! $lignes)<p class="vide">Aucun associé sur la fiche client : complétez les associés (ou le gérant associé) pour remplir le tableau.</p>@endif
     <p class="pied">Établi d’après la fiche client le {{ now()->format('d/m/Y') }}.</p>
+@if(! empty($apercu))</div>@if(request()->boolean('imprimer'))<script>window.addEventListener('load', () => window.print());</script>@endif @endif
 </body>
 </html>

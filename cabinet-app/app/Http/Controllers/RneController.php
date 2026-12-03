@@ -76,6 +76,24 @@ class RneController extends Controller
             .($manque ? ' Liste des associés non générée : complétez les associés sur la fiche client.' : ''));
     }
 
+    /**
+     * Liste des associés générée d'après la fiche client, au modèle du cabinet :
+     * aperçu imprimable (format « apercu ») ou téléchargement PDF, Word (docx) ou Excel (xlsx).
+     */
+    public function associes(Request $r, Client $client, string $format = 'apercu')
+    {
+        abort_unless(in_array($format, ['apercu', 'pdf', 'docx', 'xlsx'], true), 404);
+        if ($format === 'apercu') {
+            $exercice = $r->integer('exercice') ?: null;
+            return view('clients.liste-associes-pdf', ListeAssocies::donnees($client) + ['apercu' => true,
+                'exporter' => fn ($f) => route('rne.associes', [$client, $f]),
+                'retour' => route('rne.index', array_filter(['client' => $client->id, 'tab' => 'depot', 'exercice' => $exercice]))]);
+        }
+        [$tmp, $nom] = ListeAssocies::fichier($client, $format);
+        $this->log('RNE : liste des associés exportée ('.strtoupper($format === 'docx' ? 'Word' : $format).')', $client->id);
+        return response()->download($tmp, $nom)->deleteFileAfterSend();
+    }
+
     /** Approbation des états financiers (AGO) et suivi du dépôt. */
     public function enregistrer(Request $r, Client $client, int $exercice)
     {

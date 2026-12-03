@@ -65,7 +65,12 @@ class ClientController extends Controller
     /** Tableau des associés (modèle du cabinet) rempli d'après la fiche, à télécharger. */
     public function listeAssocies(\Illuminate\Http\Request $r, Client $client)
     {
-        [$tmp, $nom] = \App\Services\Exports\ListeAssocies::fichier($client, $r->input('format') === 'pdf' ? 'pdf' : 'xlsx');
+        $format = (string) $r->input('format');
+        if ($format === 'apercu') {
+            return view('clients.liste-associes-pdf', \App\Services\Exports\ListeAssocies::donnees($client) + ['apercu' => true,
+                'exporter' => fn ($f) => route('clients.liste-associes', [$client, 'format' => $f]), 'retour' => route('clients.show', [$client, 'tab' => 'documents'])]);
+        }
+        [$tmp, $nom] = \App\Services\Exports\ListeAssocies::fichier($client, $format);
         return response()->download($tmp, $nom)->deleteFileAfterSend();
     }
 

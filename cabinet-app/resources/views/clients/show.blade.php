@@ -156,8 +156,10 @@
                             <li class="flex flex-wrap items-center gap-2 bg-slate-50/60 px-5 py-2 text-xs dark:bg-slate-800/30">
                                 <form method="POST" action="{{ route('clients.liste-associes.ged', $client) }}">@csrf
                                     <button class="btn-secondary btn-sm" title="Excel et PDF, d’après les associés de la fiche">{{ $have->contains($c) ? 'Régénérer' : 'Générer' }} d’après la fiche</button></form>
-                                <a href="{{ route('clients.liste-associes', [$client, 'format' => 'xlsx']) }}" class="font-medium text-brand-700 hover:underline">Excel</a>
+                                <a href="{{ route('clients.liste-associes', [$client, 'format' => 'apercu']) }}" target="_blank" class="font-medium text-brand-700 hover:underline">Aperçu</a>
                                 <a href="{{ route('clients.liste-associes', [$client, 'format' => 'pdf']) }}" class="font-medium text-brand-700 hover:underline">PDF</a>
+                                <a href="{{ route('clients.liste-associes', [$client, 'format' => 'docx']) }}" class="font-medium text-brand-700 hover:underline">Word</a>
+                                <a href="{{ route('clients.liste-associes', [$client, 'format' => 'xlsx']) }}" class="font-medium text-brand-700 hover:underline">Excel</a>
                             </li>
                         @endif
                     @endforeach

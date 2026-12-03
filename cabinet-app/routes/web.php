@@ -330,6 +330,7 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::post('rne/{client}/{exercice}/pieces/{piece}', [C\RneController::class, 'importer'])->whereNumber('exercice')->name('rne.importer');
     Route::delete('rne/{client}/{exercice}/pieces/{piece}', [C\RneController::class, 'retirer'])->whereNumber('exercice')->name('rne.retirer');
     Route::get('rne/{client}/{exercice}/zip', [C\RneController::class, 'zip'])->whereNumber('exercice')->name('rne.zip');
+    Route::get('rne/{client}/associes/{format?}', [C\RneController::class, 'associes'])->whereIn('format', ['apercu', 'pdf', 'docx', 'xlsx'])->name('rne.associes');
     Route::post('rne/{client}/checklist', [C\RneController::class, 'cocher'])->name('rne.cocher');
 
     // ---------- Documents reçus des clients : boîtes des modules, propositions, import paie ----------

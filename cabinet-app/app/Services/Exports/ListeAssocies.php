@@ -12,6 +12,9 @@ use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use PhpOffice\PhpWord\IOFactory as WordIO;
+use PhpOffice\PhpWord\PhpWord;
+use PhpOffice\PhpWord\SimpleType\Jc;
 
 /**
  * Tableau des associés / actionnaires (pièce de base du dossier juridique), au modèle du cabinet,
@@ -133,17 +136,59 @@ class ListeAssocies
         return $ss;
     }
 
-    /** Fichier temporaire (à supprimer après usage) et son nom, au format xlsx ou pdf. */
+    /** Données de la vue (aperçu, impression et PDF). */
+    public static function donnees(Client $c): array
+    {
+        $lignes = self::lignes($c);
+        return ['client' => $c, 'lignes' => $lignes, 'identifiant' => self::identifiant($c), 'total' => (int) $c->nb_parts ?: array_sum(array_column($lignes, 'total'))];
+    }
+
+    /** Document Word au même modèle (A4 paysage). */
+    public static function document(Client $c): PhpWord
+    {
+        ['lignes' => $lignes, 'total' => $total] = self::donnees($c);
+        $nb = fn ($v) => $v === null || $v === '' ? '' : number_format((float) $v, 3, ',', ' ');
+        $w = new PhpWord();
+        $w->setDefaultFontName('Calibri');
+        $w->setDefaultFontSize(10);
+        $s = $w->addSection(['orientation' => 'landscape', 'marginLeft' => 700, 'marginRight' => 700, 'marginTop' => 800, 'marginBottom' => 700]);
+        $s->addText('TABLEAU DES ASSOCIES/ACTIONNAIRES', ['bold' => true, 'size' => 16], ['alignment' => Jc::CENTER, 'spaceAfter' => 240]);
+        $s->addText('IDENTIFIANT UNIQUE : '.self::identifiant($c).'      '.mb_strtoupper($c->nom), ['bold' => true, 'size' => 14], ['spaceAfter' => 120]);
+        $s->addText('CAPITAL SOCIAL : '.($c->capital > 0 ? $nb($c->capital) : '').'                    VALEUR NOMINAL : '.($c->valeur_nominale !== null ? $nb($c->valeur_nominale) : ''),
+            ['bold' => true, 'size' => 12], ['spaceAfter' => 240]);
+
+        $w->addTableStyle('assoc', ['borderSize' => 6, 'borderColor' => '000000', 'cellMargin' => 60]);
+        $t = $s->addTable('assoc');
+        $centre = ['alignment' => Jc::CENTER]; $droite = ['alignment' => Jc::END];
+        $t->addRow(600, ['tblHeader' => true, 'cantSplit' => true]);
+        foreach (self::COLONNES as $col) $t->addCell(null, ['valign' => 'center'])->addText($col, ['bold' => true], $centre);
+        $pct = fn ($p) => $total ? number_format($p / $total * 100, 2, ',', ' ').' %' : '';
+        foreach ($lignes as $l) {
+            $t->addRow(null, ['cantSplit' => true]);
+            foreach ([$l['genre'], $l['nom'], $l['type'], $l['numero'], $l['naissance'] ? \Carbon\Carbon::parse($l['naissance'])->format('d/m/Y') : '', $l['nationalite']] as $v) $t->addCell()->addText((string) $v);
+            foreach ([$pct($l['total']), $l['numeraire'], $l['nature'], $l['total']] as $v) $t->addCell()->addText((string) $v, [], $droite);
+        }
+        if ($lignes) {
+            $t->addRow(null, ['cantSplit' => true]);
+            foreach (['', 'TOTAL', '', '', '', ''] as $v) $t->addCell()->addText($v, ['bold' => true]);
+            foreach ([$pct(array_sum(array_column($lignes, 'total'))), array_sum(array_column($lignes, 'numeraire')), array_sum(array_column($lignes, 'nature')), array_sum(array_column($lignes, 'total'))] as $v) {
+                $t->addCell()->addText((string) $v, ['bold' => true], $droite);
+            }
+        }
+        $s->addText('Établi d’après la fiche client le '.now()->format('d/m/Y').'.', ['size' => 8, 'color' => '555555'], ['spaceBefore' => 200]);
+        return $w;
+    }
+
+    /** Fichier temporaire (à supprimer après usage) et son nom, au format xlsx, pdf ou docx. */
     public static function fichier(Client $c, string $format = 'xlsx'): array
     {
+        $format = in_array($format, ['pdf', 'docx'], true) ? $format : 'xlsx';
         $tmp = tempnam(sys_get_temp_dir(), 'assoc');
-        if ($format === 'pdf') {
-            $lignes = self::lignes($c);
-            \Barryvdh\DomPDF\Facade\Pdf::loadView('clients.liste-associes-pdf', ['client' => $c, 'lignes' => $lignes, 'identifiant' => self::identifiant($c),
-                'total' => (int) $c->nb_parts ?: array_sum(array_column($lignes, 'total'))])->setPaper('a4', 'landscape')->save($tmp);
-        } else {
-            (new Xlsx(self::classeur($c)))->save($tmp);
-        }
-        return [$tmp, 'Liste des associés - '.Str::of($c->nom)->ascii()->replaceMatches('/[^A-Za-z0-9 _-]/', '')->trim().'.'.($format === 'pdf' ? 'pdf' : 'xlsx')];
+        match ($format) {
+            'pdf' => \Barryvdh\DomPDF\Facade\Pdf::loadView('clients.liste-associes-pdf', self::donnees($c))->setPaper('a4', 'landscape')->save($tmp),
+            'docx' => WordIO::createWriter(self::document($c), 'Word2007')->save($tmp),
+            default => (new Xlsx(self::classeur($c)))->save($tmp),
+        };
+        return [$tmp, 'Liste des associés - '.Str::of($c->nom)->ascii()->replaceMatches('/[^A-Za-z0-9 _-]/', '')->trim().'.'.$format];
     }
 }
