@@ -95,7 +95,8 @@ class DeclarationController extends Controller
     {
         $client = $this->dossier($r);
         return view('declarations.parametres', ['client' => $client, 'clients' => Client::orderBy('nom')->get(['id', 'nom']), 'P' => \App\Services\ParametresFiscaux::tout(),
-            'comptesDossier' => $client ? \App\Services\ParametresFiscaux::comptesDossier($client->id) : [], 'cssIr' => (float) Setting::fiscal()['css'],
+            'comptesDossier' => $client ? \App\Services\ParametresFiscaux::comptesDossier($client->id) : [],
+            'comptesMenDossier' => $client ? \App\Services\ParametresFiscaux::comptesMensuelsDossier($client->id) : [], 'cssIr' => (float) Setting::fiscal()['css'],
             'chef' => $r->user()->estChef()]);
     }
 
@@ -105,9 +106,12 @@ class DeclarationController extends Controller
         $num = 'nullable|numeric|min:0|max:1000000';
         $regles = ['taux' => 'array', 'taux.*' => 'nullable|numeric|min:0|max:1000', 'bareme' => 'array|max:12', 'bareme.*.haut' => 'nullable|numeric|min:0',
             'bareme.*.taux' => 'nullable|numeric|min:0|max:100', 'comptes' => 'array', 'comptes.*' => 'nullable|regex:/^\d{2,10}$/',
-            'dossier' => 'array', 'dossier.*' => 'nullable|regex:/^\d{2,10}$/', 'css_ir' => 'nullable|numeric|min:0|max:100'];
+            'dossier' => 'array', 'dossier.*' => 'nullable|regex:/^\d{2,10}$/',
+            'comptes_men' => 'array', 'comptes_men.*' => 'nullable|regex:/^\d{2,10}$/', 'dossier_men' => 'array', 'dossier_men.*' => 'nullable|regex:/^\d{2,10}$/', 'css_ir' => 'nullable|numeric|min:0|max:100'];
         foreach (['is' => $PF::IS, 'ir' => $PF::IR, 'communs' => $PF::COMMUNS] as $g => $defs) foreach ($defs as $k => $_) $regles["$g.$k"] = $num;
-        $d = $r->validate($regles, ['comptes.*.regex' => 'Un compte ne comporte que des chiffres (2 à 10).', 'dossier.*.regex' => 'Un compte ne comporte que des chiffres (2 à 10).']);
+        $msgCompte = 'Un compte ne comporte que des chiffres (2 à 10).';
+        $d = $r->validate($regles, ['comptes.*.regex' => $msgCompte, 'dossier.*.regex' => $msgCompte, 'comptes_men.*.regex' => $msgCompte, 'dossier_men.*.regex' => $msgCompte]);
+        $rubMen = array_merge(...array_values($PF::rubriquesComptables()));   // rubriques de la mensuelle hors paie
 
         // Seules les valeurs différentes de la législation par défaut sont enregistrées
         $P = [];
@@ -135,8 +139,13 @@ class DeclarationController extends Controller
             $v = trim((string) ($d['comptes'][$k] ?? ''));
             if ($v !== '' && $v !== $def) $P['comptes'][$k] = $v;
         }
+        $men = array_intersect_key(array_filter(array_map(fn ($v) => trim((string) $v), (array) ($d['comptes_men'] ?? [])), fn ($v) => $v !== ''), $rubMen);
+        if ($men) $P['comptes_men'] = $men;
         $PF::enregistrer($P);
-        if ($client = $this->dossier($r)) $PF::enregistrerComptesDossier($client->id, array_intersect_key(array_map(fn ($v) => trim((string) $v), (array) ($d['dossier'] ?? [])), $PF::COMPTES));
+        if ($client = $this->dossier($r)) {
+            $PF::enregistrerComptesDossier($client->id, array_intersect_key(array_map(fn ($v) => trim((string) $v), (array) ($d['dossier'] ?? [])), $PF::COMPTES));
+            $PF::enregistrerComptesMensuelsDossier($client->id, array_intersect_key(array_map(fn ($v) => trim((string) $v), (array) ($d['dossier_men'] ?? [])), $rubMen));
+        }
         if (isset($d['css_ir']) && $d['css_ir'] !== null) Setting::put('fiscal', ['css' => +$d['css_ir']] + Setting::fiscal());
         $this->log('Paramètres des déclarations modifiés');
         return back()->with('ok', 'Paramètres des déclarations enregistrés : ils s’appliquent aux calculs des déclarations non verrouillées.');
@@ -658,6 +667,29 @@ class DeclarationController extends Controller
             if ($T('fop')) $add('fop', r3($brut), $T('fop'));
         }
 
+        // Rubriques reprises des comptes paramétrés (Déclarations → Paramètres) : mouvement du mois du compte et de ses sous-comptes.
+        // Un compte sans mouvement laisse la rubrique telle que reprise des factures. Les rubriques de la paie n'ont pas de compte.
+        $repris = [];
+        foreach (\App\Services\ParametresFiscaux::comptesMensuels($c->id) as $k => $compte) {
+            if (! isset(DeclarationMensuelle::rubriques()[$k]) || in_array($k, \App\Services\ParametresFiscaux::PAIE_MENSUELLE, true)) continue;
+            [, $t0, $mode, $sens] = DeclarationMensuelle::rubriques()[$k];
+            $racine = strlen(rtrim($compte, '0')) >= 3 ? rtrim($compte, '0') : $compte;
+            $D = Compta::somme($c->id, $from, $to, $racine, 'debit'); $C = Compta::somme($c->id, $from, $to, $racine, 'credit');
+            if ($D == 0 && $C == 0) continue;
+            // Déductions et achats : solde débiteur du mois ; impôts dus, chiffre d'affaires et ventes : solde créditeur
+            $debiteur = $sens === 'II' || in_array($k, ['inf_susp', 'inf_exo', 'inf_nass'], true);
+            $m = max(0.0, r3($debiteur ? $D - $C : $C - $D));
+            $t = isset($f[$k]['t']) && $f[$k]['t'] !== '' ? (float) $f[$k]['t'] : (float) $t0;
+            $b = (float) ($f[$k]['b'] ?? 0);
+            $f[$k] = match ($mode) {
+                'b' => ['b' => $m],
+                'bt', 'tm', 'q' => ['b' => $t > 0 ? r3($mode === 'q' ? $m / $t : $m * 100 / $t) : $b, 'm' => $m] + (isset($f[$k]['t']) ? ['t' => $f[$k]['t']] : []),
+                'bm' => ['b' => $b, 'm' => $m],
+                default => ['m' => $m],
+            };
+            $repris[] = $k.' ('.$compte.')';
+        }
+
         // Crédit de TVA du mois précédent
         $prev = Declaration::where(['client_id' => $c->id, 'type' => 'men', 'periode' => Carbon::parse($from)->subMonth()->format('Y-m')])->first();
         $credit = $prev ? DeclarationMensuelle::calcul($prev->champs ?? [])['credit'] : 0;
@@ -672,7 +704,8 @@ class DeclarationController extends Controller
         if (isset($ancien['imp'])) $f['imp'] = $ancien['imp'];
         $d->champs = $f;
         return 'Pré-remplissage : chiffre d’affaires '.tnd($ca).' ('.$ventes->count().' facture(s) de vente), TVA collectée '.tnd($tvac).', '
-            .$achats->count().' facture(s) reçue(s) dont '.$nrs.' avec retenue, '.($ps->count() ? 'paie du mois reprise' : 'aucune paie clôturée').'. Vérifiez chaque rubrique.';
+            .$achats->count().' facture(s) reçue(s) dont '.$nrs.' avec retenue, '.($ps->count() ? 'paie du mois reprise' : 'aucune paie clôturée')
+            .($repris ? ', '.count($repris).' rubrique(s) reprise(s) des comptes : '.implode(', ', $repris) : '').'. Vérifiez chaque rubrique.';
     }
 
     /**
