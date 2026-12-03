@@ -37,8 +37,24 @@ class MultiCabinetTest extends TestCase
 
     // ---------- Inscription ----------
 
+    public function test_inscription_libre_fermee_par_defaut(): void
+    {
+        $this->get(route('login'))->assertOk()->assertDontSee(route('register'))->assertSee('lien d’invitation');
+        $this->get(route('register'))->assertRedirect(route('login'));
+        $this->post(route('register'), ['cabinet' => 'Intrus', 'name' => 'Intrus', 'email' => 'intrus@exemple.tn',
+            'password' => 'MotDePasse1', 'password_confirmation' => 'MotDePasse1'])->assertRedirect(route('login'))->assertSessionHas('err');
+        $this->assertFalse(User::where('email', 'intrus@exemple.tn')->exists());
+        $this->assertFalse(\App\Models\Cabinet::where('nom', 'Intrus')->exists());
+
+        // Nouveau cabinet créé par l'administrateur
+        $this->artisan('cabinet:creer', ['nom' => 'Cabinet Delta', 'email' => 'delta@exemple.tn', 'chef' => 'Chef Delta'])->assertSuccessful();
+        $u = User::where('email', 'delta@exemple.tn')->sole();
+        $this->assertSame(['chef', 'active', 'Cabinet Delta'], [$u->role, $u->status, $u->cabinet->nom]);
+    }
+
     public function test_inscription_cree_un_cabinet_dont_on_est_chef(): void
     {
+        config(['app.inscription_libre' => true]);                                    // ouverte volontairement (INSCRIPTION_LIBRE=true)
         $this->post(route('register'), ['cabinet' => 'Cabinet Nouveau', 'name' => 'Nadia Gharbi', 'email' => 'nadia@exemple.tn',
             'password' => 'MotDePasse1', 'password_confirmation' => 'MotDePasse1'])->assertRedirect(route('login'));
 

@@ -51,14 +51,24 @@ class AuthController extends Controller
     }
 
     /** Inscription : sans invitation, crée un cabinet dont on devient chef ; avec le lien d'invitation, rejoint le cabinet (validation par un chef). */
+    /** Inscription sans invitation possible : première installation (aucun cabinet), ou ouverte par INSCRIPTION_LIBRE=true. */
+    public static function inscriptionOuverte(): bool
+    {
+        return (bool) config('app.inscription_libre') || ! Cabinet::query()->exists();
+    }
+
+    private const FERMEE = 'L’inscription libre est fermée : demandez le lien d’invitation à votre chef comptable.';
+
     public function showRegister(?string $code = null)
     {
+        if (! $code && ! self::inscriptionOuverte()) return redirect()->route('login')->with('err', self::FERMEE);
         return view('auth.register', ['invitation' => $code ? $this->invitation($code) : null]);
     }
 
     public function register(Request $r, ?string $code = null)
     {
         $invitation = $code ? $this->invitation($code) : null;
+        if (! $invitation && ! self::inscriptionOuverte()) return redirect()->route('login')->with('err', self::FERMEE);
         $data = $r->validate([
             'cabinet' => $invitation ? 'prohibited' : 'required|min:2|max:255',
             'name' => 'required|min:2|max:100',
