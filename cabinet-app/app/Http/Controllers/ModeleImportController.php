@@ -86,8 +86,8 @@ class ModeleImportController extends Controller
         }
         \App\Services\Compta::exigerNumeros(array_column($vent, 'compte'));        // comptes des colonnes : dans le plan comptable
         if ($vent) {
-            // Montants ventilés : HT, taux, TVA, timbre et compte de charge / produit ne servent plus ; la date reste indispensable
-            $cols = array_diff_key($cols, array_flip(['ht', 'taux', 'tva', 'timbre', 'compte']));
+            // Montants ventilés : HT, taux, TVA, FODEC, timbre et compte de charge / produit ne servent plus ; la date reste indispensable
+            $cols = array_diff_key($cols, array_flip(['ht', 'taux', 'tva', 'fodec', 'timbre', 'compte']));
             if (! isset($cols['date'])) throw ValidationException::withMessages(['colonnes.date' => 'Indiquez la colonne de la date.']);
         } else {
             $manque = collect(ImportJournal::REQUISES[$d['type']])

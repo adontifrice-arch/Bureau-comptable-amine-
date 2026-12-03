@@ -21,18 +21,25 @@ class ImportJournalController extends Controller
             'type' => ['required_without:modele', 'nullable', Rule::in(array_keys(ImportJournal::TYPES))],
             'date' => 'nullable|date',
             'fichier' => 'required|file|max:20480|extensions:xlsx,xls,ods,csv,txt',
-        ], ['fichier.extensions' => 'Formats acceptés : Excel (.xlsx, .xls, .ods) ou CSV.', 'journal.in' => 'Choisissez un journal du dossier.']);
+            'comptes' => 'nullable|array',
+            'comptes.*' => ['nullable', 'regex:/^\d{1,20}$/'],
+        ], ['fichier.extensions' => 'Formats acceptés : Excel (.xlsx, .xls, .ods) ou CSV.', 'journal.in' => 'Choisissez un journal du dossier.',
+            'comptes.*.regex' => 'Numéro de compte invalide (chiffres seulement).']);
         $modele = null;
         if (! empty($d['modele'])) {
             $modele = ModeleImport::where('client_id', $client->id)->find($d['modele']);
             if (! $modele) return back()->withInput()->with('err', 'Modèle d’import introuvable dans ce dossier.');
             $d['type'] = $modele->type;                                   // le modèle fixe le tableau
         }
+        // Factures d'achats ou de ventes : comptes des colonnes HT, TVA, FODEC et timbre saisis à l'import
+        $comptes = in_array($d['type'], \App\Models\ModeleImport::VENTILABLES, true) && ! $modele?->ventilation()
+            ? array_filter(array_intersect_key((array) ($d['comptes'] ?? []), ImportJournal::COMPTES_FACTURES), fn ($v) => (string) $v !== '') : [];
         $f = $r->file('fichier');
         try {
             $rows = ImportJournal::lire($f->getRealPath(), strtolower($f->getClientOriginalExtension()));
-            $E = ImportJournal::ecritures($rows, $d['type'], $client->id, $d['journal'], $d['date'] ?? null, $modele);
+            $E = ImportJournal::ecritures($rows, $d['type'], $client->id, $d['journal'], $d['date'] ?? null, $modele, $comptes);
             $n = ImportJournal::passer($client->id, $d['journal'], $E, $r->user()->id);
+            if ($comptes) ImportJournal::memoriserComptes($client->id, $d['type'], ImportJournal::comptesFactures($client->id, $d['type'], $comptes));
         } catch (\App\Exceptions\CompteInexistant $e) {
             return back()->withInput()->with('err', 'Import refusé : '.$e->getMessage());
         } catch (\RuntimeException $e) {
