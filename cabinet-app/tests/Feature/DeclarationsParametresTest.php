@@ -93,6 +93,37 @@ class DeclarationsParametresTest extends TestCase
         $this->assertCount(1, $f['acomptes']);
     }
 
+    public function test_declaration_mensuelle_preremplie_depuis_les_comptes(): void
+    {
+        $this->get(route('declarations.parametres'))->assertOk()->assertSee('Comptes repris dans la déclaration mensuelle')
+            ->assertDontSee('name="comptes_men[rs1]"', false)->assertDontSee('name="comptes_men[fop]"', false)->assertSee('name="comptes_men[rs6]"', false);
+
+        // Cabinet : TVA collectée 4367 et retenues 3 % 4353 ; dossier : TVA déductible propre ; rubrique de la paie ignorée
+        $this->post(route('declarations.parametres.store'), [
+            'comptes_men' => ['tva19' => '4367', 'rs6' => '435300', 'tvd_al' => '43661', 'rs1' => '4351'],
+            'dossier_men' => ['tvd_al' => '43662'],
+        ])->assertSessionHas('ok');
+        $this->assertArrayNotHasKey('rs1', ParametresFiscaux::comptesMensuels($this->client->id));
+        $this->assertSame('43662', ParametresFiscaux::comptesMensuels($this->client->id)['tvd_al']);
+        $this->assertSame('43661', ParametresFiscaux::comptesMensuels()['tvd_al']);
+
+        $o = fn ($d, $c, $m) => Compta::passer($this->client->id, '2026-05-20', 'OD', 'Test', [['compte' => $d, 'debit' => $m, 'credit' => 0], ['compte' => $c, 'debit' => 0, 'credit' => $m]]);
+        $o('411', '436700', 1900);       // TVA collectée 19 %
+        $o('401', '435310', 30);         // retenue 3 % (sous-compte)
+        $o('43662', '401', 250);         // TVA déductible du dossier
+        $o('43661', '401', 999);         // compte du cabinet remplacé par celui du dossier
+        $o('411', '436700', 50);
+        Compta::passer($this->client->id, '2026-04-30', 'OD', 'Mois précédent', [['compte' => '411', 'debit' => 500, 'credit' => 0], ['compte' => '436700', 'debit' => 0, 'credit' => 500]]);
+
+        $this->post(route('declarations.prefill'), ['type' => 'men', 'periode' => '2026-05'])->assertSessionHas('ok', fn ($m) => str_contains($m, 'reprise(s) des comptes'));
+        $f = Declaration::where(['client_id' => $this->client->id, 'type' => 'men', 'periode' => '2026-05'])->firstOrFail()->champs;
+        $this->assertSame(1950.0, DeclarationMensuelle::valeur($f, 'tva19')['m']);
+        $this->assertSame(10263.158, DeclarationMensuelle::valeur($f, 'tva19')['b']);
+        $this->assertSame(30.0, DeclarationMensuelle::valeur($f, 'rs6')['m']);
+        $this->assertSame(1000.0, DeclarationMensuelle::valeur($f, 'rs6')['b']);
+        $this->assertSame(250.0, DeclarationMensuelle::valeur($f, 'tvd_al')['m']);
+    }
+
     public function test_comptes_du_dossier_et_cotisations_des_non_salaries(): void
     {
         $pp = Client::create(['nom' => 'Trabelsi Mounir', 'type_personne' => 'physique', 'forme' => 'Commerçant (BIC)', 'matricule_fiscal' => '1234567/R/A/P/000', 'paie_activite' => 'Négoce']);

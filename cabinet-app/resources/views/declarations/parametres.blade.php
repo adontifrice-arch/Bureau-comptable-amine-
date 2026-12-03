@@ -1,4 +1,4 @@
-{{-- Déclarations → Paramètres : bases de calcul des impôts et taxes du cabinet, comptes repris dans la déclaration annuelle --}}
+{{-- Déclarations → Paramètres : bases de calcul des impôts et taxes du cabinet, comptes repris dans les déclarations annuelle et mensuelle --}}
 @php
     $PF = \App\Services\ParametresFiscaux::class;
     $nb = fn ($v) => rtrim(rtrim(number_format((float) $v, 3, ',', ' '), '0'), ',');
@@ -29,6 +29,33 @@
                 @endforeach</tbody>
             </table></div>
             <p class="px-4 pb-3 text-xs text-slate-500">Retenues à la source, cotisations sociales des non-salariés (déclaration IR seulement) et excédent de l’année précédente : montant de la rubrique. Acomptes provisionnels : une ligne au tableau des acomptes, sauf si des quittances y ont été saisies.</p>
+        </div>
+
+        {{-- Comptes de la déclaration mensuelle (hors rubriques reprises de la paie) --}}
+        @php $cabMen = (array) ($P['comptes_men'] ?? []); @endphp
+        <div class="card" x-data="{ qc: '' }">
+            <div class="card-h"><h2 class="card-t">Comptes repris dans la déclaration mensuelle</h2>
+                <input x-model="qc" class="input !w-72 !py-1" placeholder="Filtrer les rubriques…" aria-label="Filtrer les rubriques des comptes"></div>
+            <div class="flex items-start gap-2 border-b border-slate-100 px-4 py-2.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                <x-icon name="alert" class="mt-0.5 h-4 w-4 shrink-0"/>
+                <span>Reprises de la paie clôturée du mois, sans compte : retenue à la source sur salaires et contribution sociale de solidarité (base : salaire imposable), TFP et FOPROLOS (base : salaire brut).</span>
+            </div>
+            <div class="max-h-[60vh] overflow-y-auto"><table class="tbl">
+                <thead><tr><th>Rubrique</th><th class="w-44">Compte du cabinet</th>@if($client)<th class="w-52">Compte propre au dossier {{ $client->nom }}</th>@endif</tr></thead>
+                @foreach($PF::rubriquesComptables() as $s => $L)
+                    <tbody>
+                        <tr class="bg-slate-50 dark:bg-slate-800/40"><td colspan="{{ $client ? 3 : 2 }}" class="font-semibold">{{ \App\Services\DeclarationMensuelle::SECTIONS[$s] }}</td></tr>
+                        @foreach($L as $k => $lib)
+                            <tr x-show="! qc || @js(mb_strtolower($lib)).includes(qc.toLowerCase())">
+                                <td class="text-sm">{{ $lib }}</td>
+                                <td><input name="comptes_men[{{ $k }}]" value="{{ old('comptes_men.'.$k, $cabMen[$k] ?? '') }}" class="input !py-1 font-mono" inputmode="numeric" @disabled($ro) aria-label="Compte du cabinet : {{ $lib }}"></td>
+                                @if($client)<td><input name="dossier_men[{{ $k }}]" value="{{ old('dossier_men.'.$k, $comptesMenDossier[$k] ?? '') }}" placeholder="{{ $cabMen[$k] ?? '' }}" class="input !py-1 font-mono" inputmode="numeric" @disabled($ro) aria-label="Compte du dossier : {{ $lib }}"></td>@endif
+                            </tr>
+                        @endforeach
+                    </tbody>
+                @endforeach
+            </table></div>
+            <p class="px-4 pb-3 text-xs text-slate-500">« Pré-remplir » reprend le mouvement du mois du compte et de ses sous-comptes : solde créditeur pour les impôts et taxes dus et le chiffre d’affaires, solde débiteur pour les déductions (TVA déductible…) et les achats. Le montant est repris, la base en est déduite par le taux ; pour une rubrique « pour information », c’est la base. Le compte du dossier remplace celui du cabinet ; une rubrique sans compte, ou dont le compte n’a pas bougé dans le mois, reste reprise des factures.</p>
         </div>
 
         {{-- IS, IR, communs --}}

@@ -111,6 +111,48 @@ class ParametresFiscaux
         return array_filter((array) Setting::get('declarations.comptes.'.$client, []), fn ($v) => (string) $v !== '');
     }
 
+    /**
+     * Rubriques de la déclaration mensuelle reprises directement de la paie clôturée (salaire imposable, salaire brut) :
+     * retenue à la source sur salaires, CSS, TFP et FOPROLOS. Elles n'ont pas de compte à paramétrer.
+     */
+    public const PAIE_MENSUELLE = ['rs1', 'rs3', 'tfp1', 'tfp2', 'fop'];
+
+    /** Rubriques non reprises d'un compte : crédit de TVA du mois précédent (déclaration précédente), restitution. */
+    private const HORS_COMPTES_MENSUELS = ['tva_prec', 'tva_restit'];
+
+    /** Rubriques de la déclaration mensuelle pouvant être reprises d'un compte : section => [code => libellé]. */
+    public static function rubriquesComptables(): array
+    {
+        $out = [];
+        foreach (DeclarationMensuelle::LIGNES as $s => $L) foreach ($L as $k => $def) {
+            if (in_array($k, self::PAIE_MENSUELLE, true) || in_array($k, self::HORS_COMPTES_MENSUELS, true)) continue;
+            $out[$s][$k] = $def[0];
+        }
+        return $out;
+    }
+
+    /** Comptes du cabinet pour la déclaration mensuelle (rubrique => compte). */
+    public static function comptesMensuelsCabinet(): array
+    {
+        return array_filter((array) (self::enregistres()['comptes_men'] ?? []), fn ($v) => (string) $v !== '');
+    }
+
+    public static function comptesMensuelsDossier(int $client): array
+    {
+        return array_filter((array) Setting::get('declarations.comptes_men.'.$client, []), fn ($v) => (string) $v !== '');
+    }
+
+    /** Comptes repris dans la déclaration mensuelle : celui du dossier, sinon celui du cabinet ; rubrique sans compte absente. */
+    public static function comptesMensuels(?int $client = null): array
+    {
+        return array_merge(self::comptesMensuelsCabinet(), $client ? self::comptesMensuelsDossier($client) : []);
+    }
+
+    public static function enregistrerComptesMensuelsDossier(int $client, array $comptes): void
+    {
+        Setting::put('declarations.comptes_men.'.$client, array_filter($comptes, fn ($v) => (string) $v !== ''));
+    }
+
     public static function enregistrer(array $p): void
     {
         Setting::put('declarations', $p);
