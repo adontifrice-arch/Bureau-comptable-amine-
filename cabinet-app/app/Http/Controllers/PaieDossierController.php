@@ -297,7 +297,8 @@ class PaieDossierController extends Controller
         foreach ($lignes as $i => $ligne) {
             foreach (array_values($ligne) as $c => $v) {
                 if ($v === null || $v === '') continue;
-                if (in_array($c, $colonnesTexte, true)) $ws->setCellValueExplicit([$c + 1, $i + 2], (string) $v, DataType::TYPE_STRING);
+                // Colonnes de texte, et tout texte commençant comme une formule (= + - @) : écrits comme texte, jamais exécutés
+                if (in_array($c, $colonnesTexte, true) || (is_string($v) && preg_match('/^[=+\-@]/', $v))) $ws->setCellValueExplicit([$c + 1, $i + 2], (string) $v, DataType::TYPE_STRING);
                 else $ws->setCellValue([$c + 1, $i + 2], $v);
             }
         }

@@ -406,6 +406,9 @@ class PaieMenuPaieTest extends TestCase
         $this->post(route('paie.prets.store'), ['type' => 'societe', 'salarie_id' => $this->karim->id, 'date' => '2026-11-02', 'montant' => 300, 'nb_echeances' => 2, 'premier_mois' => '2026-11', 'mode' => 'especes'])->assertSessionHas('ok');
         $p3 = \App\Models\Pret::latest('id')->first();
         $this->assertSame('CAI', \App\Models\Ecriture::where('source', 'pret:'.$p3->id)->value('journal'));
+        // Supprimer le prêt supprime son écriture : refusé sans le droit de supprimer des écritures
+        $this->delete(route('paie.prets.destroy', $p3))->assertSessionHas('err');
+        auth()->user()->forceFill(['droit_ecritures' => true])->save();
         $this->delete(route('paie.prets.destroy', $p3))->assertSessionHas('ok');
         $this->assertFalse(\App\Models\Ecriture::where('source', 'pret:'.$p3->id)->exists());
 

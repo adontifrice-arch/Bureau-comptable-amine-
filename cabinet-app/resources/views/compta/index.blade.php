@@ -215,6 +215,8 @@
                     <p x-text="aides[t]"></p>
                     <a :href="modele + '/' + t" class="mt-2 inline-flex items-center gap-1 font-medium text-brand-600 hover:underline"><x-icon name="download" class="h-3.5 w-3.5"/> Télécharger le modèle de ce tableau</a>
                 </div>
+                <label class="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300"><input type="checkbox" name="forcer" value="1" class="rounded border-slate-300 text-brand-600" @checked(old('forcer'))>
+                    Importer quand même si ce fichier a déjà été importé dans le dossier (ses écritures seraient doublées)</label>
                 <ul class="list-disc space-y-1 pl-5 text-xs text-slate-500">
                     <li x-show="! mis[mi]">L’en-tête du tableau est reconnu automatiquement (ordre des colonnes libre) ; les lignes de total sont ignorées.</li>
                     <li x-show="!! mis[mi]">Les colonnes sont lues selon le modèle choisi ; les lignes vides et de total sont ignorées.</li>

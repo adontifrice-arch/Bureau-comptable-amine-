@@ -38,7 +38,8 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::get('/', C\DashboardController::class)->name('dashboard');
 
     // ---------- Clients ----------
-    Route::resource('clients', C\ClientController::class);
+    Route::resource('clients', C\ClientController::class)->except('destroy');
+    Route::delete('clients/{client}', [C\ClientController::class, 'destroy'])->middleware('chef')->name('clients.destroy');   // supprime tout le dossier : chef seulement
     Route::get('clients/{client}/whatsapp', [C\ClientController::class, 'whatsapp'])->name('clients.whatsapp');
     Route::get('clients/{client}/liste-associes', [C\ClientController::class, 'listeAssocies'])->name('clients.liste-associes');
     Route::post('clients/{client}/liste-associes', [C\ClientController::class, 'listeAssociesGed'])->name('clients.liste-associes.ged');
@@ -85,8 +86,8 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::post('facturation/{facture}/convertir', [C\FactureController::class, 'convertir'])->name('factures.convertir');
     Route::get('facturation/{facture}/teif', [C\FactureController::class, 'teif'])->name('factures.teif');
     Route::get('facturation/{facture}/teif/signe', [C\FactureController::class, 'teifSigne'])->name('factures.teif.signe');
-    Route::post('facturation/{facture}/teif/signer', [C\FactureController::class, 'teifSigner'])->name('factures.teif.signer');
-    Route::post('facturation/{facture}/teif/deposer', [C\FactureController::class, 'teifDeposer'])->name('factures.teif.deposer');
+    Route::post('facturation/{facture}/teif/signer', [C\FactureController::class, 'teifSigner'])->middleware('valideur')->name('factures.teif.signer');
+    Route::post('facturation/{facture}/teif/deposer', [C\FactureController::class, 'teifDeposer'])->middleware('valideur')->name('factures.teif.deposer');
     Route::post('facturation/{facture}/teif/consulter', [C\FactureController::class, 'teifConsulter'])->name('factures.teif.consulter');
 
     // ---------- Notes de frais & dépenses ----------
@@ -118,15 +119,15 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     // ---------- Comptabilité ----------
     Route::get('comptabilite', [C\ComptaController::class, 'index'])->name('compta.index');
     Route::post('comptabilite/factures', [C\ComptaController::class, 'factureStore'])->middleware('exercice')->name('compta.factures.store');
-    Route::put('comptabilite/factures/{fr}', [C\ComptaController::class, 'factureUpdate'])->name('compta.factures.update');
+    Route::put('comptabilite/factures/{fr}', [C\ComptaController::class, 'factureUpdate'])->middleware('exercice')->name('compta.factures.update');
     Route::delete('comptabilite/factures/{fr}', [C\ComptaController::class, 'factureDestroy'])->name('compta.factures.destroy');
     Route::get('comptabilite/factures/{fr}/fichier', [C\ComptaController::class, 'factureFichier'])->name('compta.factures.fichier');
     // Écriture : fiche (consultation, y compris supprimée), modification, suppression vers « Pièces supprimées », restauration
     // (droits vérifiés dans le contrôleur : chef comptable ou collaborateur autorisé)
     Route::get('comptabilite/ecritures/{ecriture}', [C\ComptaController::class, 'ecriture'])->withTrashed()->name('compta.ecritures.show');
     Route::put('comptabilite/ecritures/{ecriture}', [C\ComptaController::class, 'ecritureUpdate'])->middleware('exercice')->name('compta.ecritures.update');
-    Route::post('comptabilite/ecritures/{ecriture}/extourner', [C\ComptaController::class, 'annuler'])->name('compta.ecritures.annuler');
-    Route::post('comptabilite/ecritures/{ecriture}/restaurer', [C\ComptaController::class, 'restaurer'])->withTrashed()->name('compta.ecritures.restaurer');
+    Route::post('comptabilite/ecritures/{ecriture}/extourner', [C\ComptaController::class, 'annuler'])->middleware('exercice')->name('compta.ecritures.annuler');
+    Route::post('comptabilite/ecritures/{ecriture}/restaurer', [C\ComptaController::class, 'restaurer'])->withTrashed()->middleware('exercice')->name('compta.ecritures.restaurer');
     Route::post('comptabilite/factures/{fr}/valider', [C\ComptaController::class, 'valider'])->middleware('valideur')->middleware('exercice')->name('compta.factures.valider');
     Route::post('comptabilite/factures/{fr}/rejeter', [C\ComptaController::class, 'rejeter'])->middleware('valideur')->name('compta.factures.rejeter');
     Route::post('comptabilite/paies/{paie}/valider', [C\ComptaController::class, 'validerPaie'])->middleware('valideur')->middleware('exercice')->name('compta.paies.valider');
@@ -202,7 +203,7 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::post('immobilisations', [C\ImmobilisationController::class, 'store'])->name('immobilisations.store');
     Route::post('immobilisations/import', [C\ImmobilisationController::class, 'importer'])->name('immobilisations.importer');
     Route::post('immobilisations/dotations', [C\ImmobilisationController::class, 'comptabiliser'])->middleware('valideur')->name('immobilisations.comptabiliser');
-    Route::post('immobilisations/dotations/annuler', [C\ImmobilisationController::class, 'annuler'])->middleware('valideur')->name('immobilisations.annuler');
+    Route::post('immobilisations/dotations/annuler', [C\ImmobilisationController::class, 'annuler'])->middleware(['valideur', 'exercice'])->name('immobilisations.annuler');
     Route::get('immobilisations/etats/{etat}/{format}', [C\ImmobilisationController::class, 'etat'])->name('immobilisations.etat');
     Route::put('immobilisations/{immobilisation}', [C\ImmobilisationController::class, 'update'])->name('immobilisations.update');
     Route::delete('immobilisations/{immobilisation}', [C\ImmobilisationController::class, 'destroy'])->name('immobilisations.destroy');
@@ -244,7 +245,7 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::delete('paie/prets/{pret}', [C\PaiePretController::class, 'destroy'])->name('paie.prets.destroy');
     Route::get('paie/prets/echeancier-salarie', [C\PaiePretController::class, 'echeancierSalarie'])->name('paie.prets.echeancier-salarie');
     Route::get('paie/prets/{pret}/echeancier', [C\PaiePretController::class, 'echeancier'])->name('paie.prets.echeancier');
-    Route::post('paie/envoi-mail', [C\PaieController::class, 'envoiMail'])->name('paie.envoi-mail');
+    Route::post('paie/envoi-mail', [C\PaieController::class, 'envoiMail'])->middleware('throttle:20,10')->name('paie.envoi-mail');
     Route::get('paie/enveloppes',[C\PaieController::class, 'enveloppes'])->name('paie.enveloppes');
     Route::get('paie/editions/{etat}/{format}',[C\PaieController::class, 'edition'])->name('paie.edition');
     // Paie — menu Fichier
@@ -279,7 +280,7 @@ Route::middleware(['auth', 'actif', 'droits', 'tracer'])->group(function () {
     Route::post('liasse/fiscale/saisie', [C\LiasseController::class, 'lfSaisie'])->name('liasse.lf.saisie');
     Route::get('liasse/fiscale/xml/{doc}', [C\LiasseController::class, 'lfXml'])->name('liasse.lf.xml');
     Route::post('liasse/fiscale/valider', [C\LiasseController::class, 'lfValider'])->name('liasse.lf.valider');
-    Route::post('liasse/fiscale/xsd', [C\LiasseController::class, 'lfXsd'])->name('liasse.lf.xsd');
+    Route::post('liasse/fiscale/xsd', [C\LiasseController::class, 'lfXsd'])->middleware('chef')->name('liasse.lf.xsd');
     Route::get('liasse/fiscale/zip',[C\LiasseController::class, 'lfZip'])->name('liasse.lf.zip');
 
     // ---------- Déclarations ----------

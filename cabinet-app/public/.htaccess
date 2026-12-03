@@ -1,3 +1,6 @@
+# Seul dossier servi par Apache (la racine du dépôt est fermée par ../../.htaccess)
+Require all granted
+
 <IfModule mod_rewrite.c>
     <IfModule mod_negotiation.c>
         Options -MultiViews -Indexes

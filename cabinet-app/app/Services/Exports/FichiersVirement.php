@@ -141,10 +141,10 @@ class FichiersVirement
         $i = 1;
         foreach ($D['lignes'] as $l) {
             $i++;
-            $ws->setCellValue("A$i", $l['nom']);
+            $ws->setCellValueExplicit("A$i", (string) $l['nom'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
             $ws->setCellValueExplicit("B$i", $l['rib']."'", \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
             $ws->setCellValue("C$i", $l['montant']);
-            $ws->setCellValue("D$i", $op);
+            $ws->setCellValueExplicit("D$i", (string) ($op), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
             $ws->setCellValue("E$i", self::REFERENCE_BT);
         }
         $ws->setCellValue('C'.($i + 1), self::total($D));

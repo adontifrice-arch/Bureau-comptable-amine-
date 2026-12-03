@@ -305,6 +305,10 @@ class ClientTest extends TestCase
         $this->post(route('clients.store'), $this->fiche())->assertRedirect();
         $c = Client::sole();
 
+        // Un collaborateur ne supprime pas un dossier entier ; le chef, si
+        $this->delete(route('clients.destroy', $c))->assertSessionHas('err');
+        $this->assertSame(1, Client::count());
+        $this->actingAs(User::factory()->create(['role' => 'chef', 'status' => 'active', 'cabinet_id' => auth()->user()->cabinet_id]));
         $this->delete(route('clients.destroy', $c))->assertRedirect(route('clients.index'));
 
         $this->assertSame(0, Client::count());

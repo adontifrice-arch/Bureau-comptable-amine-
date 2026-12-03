@@ -123,6 +123,7 @@ class ImmobilisationController extends Controller
         $client = $this->dossier($r);
         abort_unless($client, 404);
         $exercice = $this->exercice($r);
+        if (! \App\Services\Ecritures::autorise($r->user())) return back()->with('err', 'Annuler les dotations supprime des écritures : réservé au chef ou à un collaborateur autorisé à supprimer des écritures.');
         $r->validate(['confirmation' => 'required|in:'.$exercice], ['confirmation.*' => 'Saisissez l’exercice '.$exercice.' pour confirmer l’annulation.']);
         $n = Compta::annuler($client, $exercice);
         if (! $n) return back()->with('err', 'Aucune dotation comptabilisée pour '.$exercice.'.');

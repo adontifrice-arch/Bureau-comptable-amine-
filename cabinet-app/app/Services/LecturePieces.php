@@ -219,6 +219,8 @@ class LecturePieces
     {
         $zip = new \ZipArchive();
         if ($zip->open($chemin) !== true) throw new RuntimeException('Document Word illisible.');
+        $taille = $zip->statName('word/document.xml')['size'] ?? 0;
+        if ($taille > 20 * 1024 * 1024) { $zip->close(); throw new RuntimeException('Document Word trop volumineux une fois décompressé.'); }   // archive « bombe »
         $xml = (string) $zip->getFromName('word/document.xml');
         $zip->close();
         $xml = preg_replace(['#</w:p>#', '#<w:tab/>#'], ["\n", "\t"], $xml);

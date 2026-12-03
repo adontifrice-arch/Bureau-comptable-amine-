@@ -163,10 +163,14 @@ class SaisieController extends Controller
         if ($fv->statut === 'val') return back()->with('err', 'Facture déjà comptabilisée.');
         if ($fv->selonModele() && ($err = $fv->erreurSelonModele())) return back()->with('err', $err);
         if (! $fv->selonModele() && $fv->compteManquant()) return back()->with('err', 'Choisissez le compte de vente de chaque ligne avant de valider (bouton modifier).');
-        DB::transaction(function () use ($fv) {
+        $ok = DB::transaction(function () use ($fv) {
+            // Passage à « val » conditionnel et atomique : une seule comptabilisation même en cas de double envoi
+            if (! FactureVente::whereKey($fv->id)->where('statut', '!=', 'val')->update(['statut' => 'val', 'valide_par' => auth()->id()])) return false;
             Compta::passer($fv->client_id, $fv->date->format('Y-m-d'), $fv->journalEcriture('VTE'), $fv->selonModele() ? $fv->libelleEcriture() : 'Facture '.($fv->reference ?: '').' – '.$fv->tiers, $fv->lignesEcriture(), 'fv:'.$fv->id, auth()->id());
-            $fv->update(['statut' => 'val', 'valide_par' => auth()->id()]);
+            return true;
         });
+        if (! $ok) return back()->with('err', 'Facture déjà comptabilisée.');
+        $fv->refresh();
         $this->log('Validation de la facture de vente '.$fv->tiers.' '.$fv->reference, $fv->client_id);
         \App\Services\TraitementPieces::apresValidation($fv->document_id);
         return back()->with('ok', 'Facture validée et comptabilisée au journal des ventes.');

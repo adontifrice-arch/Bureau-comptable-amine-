@@ -17,7 +17,23 @@ class WebService
     public const URL_PRODUCTION = 'https://elfatoora.tn/ElfatouraServices/EfactService';
     public const NS = 'http://services.elfatoura.tradenet.com.tn/';
 
-    public function __construct(private string $url, private string $login, private string $motDePasse, private string $matricule) {}
+    /** Hôtes autorisés (TTN) : le serveur n'appelle jamais une autre adresse, notamment interne (SSRF). */
+    public const HOTES = ['elfatoora.tn', 'tradenet.com.tn'];
+
+    public function __construct(private string $url, private string $login, private string $motDePasse, private string $matricule)
+    {
+        if (! self::urlAutorisee($url)) throw new RuntimeException('Adresse du web service El Fatoora non autorisée : https://…elfatoora.tn ou …tradenet.com.tn uniquement.');
+    }
+
+    /** URL https vers un hôte TTN (elfatoora.tn, tradenet.com.tn ou un de leurs sous-domaines), sans port ni identifiants. */
+    public static function urlAutorisee(string $url): bool
+    {
+        $p = parse_url($url);
+        if (! $p || strtolower($p['scheme'] ?? '') !== 'https' || isset($p['port']) || isset($p['user']) || isset($p['pass'])) return false;
+        $h = strtolower(rtrim($p['host'] ?? '', '.'));
+        foreach (self::HOTES as $ok) if ($h === $ok || str_ends_with($h, '.'.$ok)) return true;
+        return false;
+    }
 
     /** Noms des paramètres d'une opération, lus dans le schéma publié par le service (repli sur ceux de la spécification). */
     private function parametres(string $operation, array $defaut): array
@@ -42,7 +58,10 @@ class WebService
     {
         $noms = $this->parametres($operation, array_keys($valeurs));
         $corps = '';
-        foreach (array_values($valeurs) as $i => $v) $corps .= '<'.$noms[$i].'>'.$v.'</'.$noms[$i].'>';
+        foreach (array_values($valeurs) as $i => $v) {
+            $n = preg_replace('/[^\w.\-]/', '', (string) $noms[$i]);                // nom lu dans le schéma du service : réduit à un nom d'élément sûr
+            $corps .= '<'.$n.'>'.$v.'</'.$n.'>';                                     // valeurs déjà échappées (identification(), e())
+        }
         $env = '<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ser="'.self::NS.'">'
             .'<soapenv:Header/><soapenv:Body><ser:'.$operation.'>'.$corps.'</ser:'.$operation.'></soapenv:Body></soapenv:Envelope>';
         try {

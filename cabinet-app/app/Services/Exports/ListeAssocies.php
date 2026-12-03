@@ -79,7 +79,7 @@ class ListeAssocies
 
         $ws->setCellValue('A3', 'IDENTIFIANT UNIQUE: ');
         $ws->setCellValueExplicit('C3', self::identifiant($c), DataType::TYPE_STRING);
-        $ws->setCellValue('D3', mb_strtoupper($c->nom));
+        $ws->setCellValueExplicit('D3', (string) (mb_strtoupper($c->nom)), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
         $ws->getStyle('A3:D3')->getFont()->setSize(14)->setBold(true);
         $ws->getRowDimension(3)->setRowHeight(18.75);
 
@@ -104,12 +104,12 @@ class ListeAssocies
         $r = 8;
         foreach ($lignes as $l) {
             $ws->mergeCells("B$r:D$r");
-            $ws->setCellValue("A$r", $l['genre']);
-            $ws->setCellValue("B$r", $l['nom']);
-            $ws->setCellValue("E$r", $l['type']);
+            $ws->setCellValueExplicit("A$r", (string) ($l['genre']), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            $ws->setCellValueExplicit("B$r", (string) ($l['nom']), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            $ws->setCellValueExplicit("E$r", (string) ($l['type']), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
             $ws->setCellValueExplicit("F$r", $l['numero'], DataType::TYPE_STRING);
             if ($l['naissance']) $ws->setCellValue("G$r", DateExcel::PHPToExcel($l['naissance']));
-            $ws->setCellValue("H$r", $l['nationalite']);
+            $ws->setCellValueExplicit("H$r", (string) ($l['nationalite']), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
             $ws->setCellValue("I$r", $totalParts ? "=L$r/$totalParts" : null);
             $ws->setCellValue("J$r", $l['numeraire']);
             $ws->setCellValue("K$r", $l['nature']);

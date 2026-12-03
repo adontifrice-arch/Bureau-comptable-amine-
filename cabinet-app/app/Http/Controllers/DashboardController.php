@@ -14,8 +14,11 @@ class DashboardController extends Controller
     public function __invoke()
     {
         $today = now()->startOfDay();
+        $u = auth()->user();
+        $peut = fn (string $m) => (bool) $u?->peutModule($m);                        // tuiles limitées aux modules autorisés
         $ouvertes = Echeance::with('client')->whereNull('accomplie_le');
-        $factures = Facture::with('lignes')->where('type', 'facture')->get();
+        if (! $peut('echeances')) $ouvertes->whereRaw('1 = 0');
+        $factures = $peut('facturation') ? Facture::with('lignes')->where('type', 'facture')->get() : collect();
         $aEncaisser = $factures->where('statut', '<', 2)->sum(fn ($f) => $f->totaux()['ttc']);
         $encaisse = $factures->where('statut', 2)->sum(fn ($f) => $f->totaux()['ttc']);
 
@@ -28,13 +31,14 @@ class DashboardController extends Controller
 
         return view('dashboard', [
             'nbClients' => Client::count(),
+            'modules' => ['facturation' => $peut('facturation'), 'echeances' => $peut('echeances'), 'compta' => $peut('compta')],
             'retard' => (clone $ouvertes)->where('date_echeance', '<', $today)->count(),
             'ouvertes' => (clone $ouvertes)->count(),
             'prioritaires' => (clone $ouvertes)->orderBy('date_echeance')->limit(8)->get(),
             'aEncaisser' => $aEncaisser,
             'encaisse' => $encaisse,
             'impayees' => $factures->filter->enRetard()->sortBy('echeance')->take(5),
-            'aValider' => FactureRecue::with('client')->where('statut', 'prop')->latest()->limit(5)->get(),
+            'aValider' => $peut('compta') ? FactureRecue::with('client')->where('statut', 'prop')->latest()->limit(5)->get() : collect(),
             'rdv' => RendezVous::with('client')->where('date', '>=', $today)->orderBy('date')->orderBy('heure')->limit(5)->get(),
             'rappels' => NoteInterne::where('type', 'note')->where('fait', false)->whereNotNull('rappel_le')->orderBy('rappel_le')->limit(5)->get(),
             'caMois' => $caMois,

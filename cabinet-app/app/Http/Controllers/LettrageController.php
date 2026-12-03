@@ -60,7 +60,7 @@ class LettrageController extends Controller
         abort_unless($client, 404);
         $P = self::parametresNonLettres($r, $client->id, (int) $r->input('annee', now()->year));
         $n = fn ($v) => number_format((float) $v, 3, ',', '');
-        $q = fn ($t) => '"'.str_replace('"', '""', (string) $t).'"';
+        $q = fn ($t) => csv_q($t);                                     // guillemets + neutralisation des formules
         $row = fn (array $c) => implode(';', $c)."\r\n";
         $out = "\xEF\xBB\xBF".$row(['Compte', 'Date', 'Journal', 'Libellé', 'Débit', 'Crédit', 'Solde non lettré']);
         foreach ($P['NL']['sections'] as $s) {

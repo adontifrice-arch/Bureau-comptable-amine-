@@ -35,6 +35,14 @@ class ImportJournalController extends Controller
         $comptes = in_array($d['type'], \App\Models\ModeleImport::VENTILABLES, true) && ! $modele?->ventilation()
             ? array_filter(array_intersect_key((array) ($d['comptes'] ?? []), ImportJournal::COMPTES_FACTURES), fn ($v) => (string) $v !== '') : [];
         $f = $r->file('fichier');
+        // Même fichier déjà importé dans ce dossier : refusé sauf confirmation (sinon toutes ses écritures seraient doublées)
+        $empreinte = sha1_file($f->getRealPath());
+        $cleEmpreintes = 'import-excel.empreintes.'.$client->id;
+        $deja = ((array) \App\Models\Setting::get($cleEmpreintes, []))[$empreinte] ?? null;
+        if ($deja && ! $r->boolean('forcer')) {
+            return back()->withInput()->with('err', 'Ce fichier a déjà été importé le '.($deja['le'] ?? '?').' ('.($deja['n'] ?? '?').' écriture(s) au journal '.($deja['journal'] ?? '?')
+                .') : l’importer de nouveau doublerait ses écritures. Cochez « Importer quand même » si c’est voulu.');
+        }
         try {
             $rows = ImportJournal::lire($f->getRealPath(), strtolower($f->getClientOriginalExtension()));
             $E = ImportJournal::ecritures($rows, $d['type'], $client->id, $d['journal'], $d['date'] ?? null, $modele, $comptes);
@@ -47,6 +55,9 @@ class ImportJournalController extends Controller
         } catch (\Throwable $e) {
             return back()->withInput()->with('err', 'Lecture du fichier impossible : '.$e->getMessage());
         }
+        $empreintes = (array) \App\Models\Setting::get($cleEmpreintes, []);
+        $empreintes[$empreinte] = ['le' => now()->format('d/m/Y H:i'), 'n' => $n, 'journal' => $d['journal'], 'fichier' => mb_substr($f->getClientOriginalName(), 0, 120)];
+        \App\Models\Setting::put($cleEmpreintes, array_slice($empreintes, -500, null, true));   // 500 derniers fichiers du dossier
         $total = collect($E)->sum(fn ($e) => collect($e['lignes'])->sum('debit'));
         $this->log('Import Excel ('.ImportJournal::TYPES[$d['type']].($modele ? ', modèle « '.$modele->nom.' »' : '').', '.$f->getClientOriginalName().') : '.$n.' écriture(s) au journal '.$d['journal'], $client->id);
         $annee = (int) substr((string) collect($E)->min('date'), 0, 4) ?: now()->year;

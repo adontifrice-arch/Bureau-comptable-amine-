@@ -403,7 +403,8 @@ class LecteurReleve
     public static function montant($v): ?float
     {
         if (is_int($v) || is_float($v)) return (float) $v;
-        $s = trim((string) $v);
+        // Signes moins typographiques (U+2212, U+2013, U+2014) lus comme « - » ; espaces insécables retirés
+        $s = trim(str_replace(["\u{2212}", "\u{2013}", "\u{2014}", "\u{00A0}", "\u{202F}"], ['-', '-', '-', '', ''], (string) $v));
         if ($s === '') return null;
         $negatif = preg_match('/^\(.*\)$|-\s*$|^-/', $s) === 1;
         $s = preg_replace('/[^\d.,]/u', '', $s);

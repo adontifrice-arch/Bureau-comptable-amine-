@@ -34,14 +34,18 @@ class EspaceClientController extends Controller
         $r->merge(['email' => ClientUser::normaliserEmail($r->input('email'))]);
         $data = $r->validate(['email' => 'required|email', 'password' => 'required']);
         $key = 'espace-login|'.$r->ip();
-        if (RateLimiter::tooManyAttempts($key, 5)) {
-            return back()->withInput($r->only('email'))->with('err', 'Trop de tentatives : réessayez dans '.RateLimiter::availableIn($key).' secondes.');
+        $cleCompte = 'espace-login-compte|'.sha1((string) $data['email']);            // par compte visé, quelle que soit l'IP
+        foreach ([[$key, 5], [$cleCompte, 10]] as [$k, $max]) {
+            if (RateLimiter::tooManyAttempts($k, $max)) {
+                return back()->withInput($r->only('email'))->with('err', 'Trop de tentatives : réessayez dans '.RateLimiter::availableIn($k).' secondes.');
+            }
         }
         if (! Auth::guard('client')->attempt($data + ['actif' => true])) {
             RateLimiter::hit($key, 60);
+            RateLimiter::hit($cleCompte, 900);
             return back()->withInput($r->only('email'))->with('err', 'Identifiants incorrects.');
         }
-        RateLimiter::clear($key);
+        RateLimiter::clear($key); RateLimiter::clear($cleCompte);
         $r->session()->regenerate();
         $this->compte()->forceFill(['derniere_connexion_at' => now()])->save();
         return redirect()->intended(route('espace.index'));
@@ -69,9 +73,10 @@ class EspaceClientController extends Controller
         $u = ClientUser::parJeton($jeton);
         if (! $u) return redirect()->route('espace.login')->with('err', 'Ce lien n’est plus valable. Demandez un nouveau lien au cabinet ou utilisez « Mot de passe oublié ».');
         $d = $r->validate(['password' => ['required', 'confirmed', Password::min(8)]]);
-        $u->forceFill(['password' => $d['password'], 'jeton' => null, 'jeton_expire_at' => null, 'derniere_connexion_at' => now()])->save();
+        $u->forceFill(['password' => $d['password'], 'jeton' => null, 'jeton_expire_at' => null, 'derniere_connexion_at' => now(), 'remember_token' => \Illuminate\Support\Str::random(60)])->save();
         Auth::guard('client')->login($u);
         $r->session()->regenerate();
+        \App\Support\SessionMotDePasse::marquer('client', $u);
         return redirect()->route('espace.index')->with('ok', 'Votre mot de passe est enregistré. Bienvenue dans votre espace client.');
     }
 
@@ -168,8 +173,9 @@ class EspaceClientController extends Controller
         $u = $this->compte();
         $d = $r->validate(['current_password' => 'required|current_password:client', 'password' => ['required', 'confirmed', Password::min(8)]],
             [], ['current_password' => 'mot de passe actuel']);
-        $u->forceFill(['password' => $d['password']])->save();
-        return back()->with('ok', 'Mot de passe modifié.');
+        $u->forceFill(['password' => $d['password'], 'remember_token' => \Illuminate\Support\Str::random(60)])->save();
+        \App\Support\SessionMotDePasse::marquer('client', $u);                   // les autres sessions du compte sont déconnectées
+        return back()->with('ok', 'Mot de passe modifié. Vos autres sessions ouvertes sont déconnectées.');
     }
 
     private function compte(): ?ClientUser

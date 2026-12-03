@@ -78,7 +78,9 @@ class ParametreController extends Controller
 
     public function elfatooraAcces(Request $r)
     {
-        $d = $r->validate(['url' => 'nullable|url|max:255', 'login' => 'nullable|max:100', 'mdp' => 'nullable|max:200', 'role' => 'nullable|max:60']);
+        $d = $r->validate(['url' => ['nullable', 'url', 'max:255', function ($a, $v, $fail) {
+            if (! \App\Services\ElFatoora\WebService::urlAutorisee((string) $v)) $fail('Adresse El Fatoora : https://…elfatoora.tn ou …tradenet.com.tn uniquement.');
+        }], 'login' => 'nullable|max:100', 'mdp' => 'nullable|max:200', 'role' => 'nullable|max:60']);
         \App\Services\ElFatoora\ElFatoora::enregistrerAcces($d);
         $this->log('Accès au web service El Fatoora modifiés');
         return $this->versElFatoora()->with('ok', 'Accès El Fatoora enregistrés.');
@@ -101,8 +103,9 @@ class ParametreController extends Controller
     {
         $r->validate(['actuel' => 'required', 'password' => ['required', 'confirmed', Password::min(8)]]);
         if (! Hash::check($r->input('actuel'), $r->user()->password)) return back()->with('err', 'Mot de passe actuel incorrect.');
-        $r->user()->update(['password' => $r->input('password')]);
-        return back()->with('ok', 'Mot de passe modifié.');
+        $r->user()->forceFill(['password' => $r->input('password'), 'remember_token' => \Illuminate\Support\Str::random(60)])->save();
+        \App\Support\SessionMotDePasse::marquer('web', $r->user());              // les autres sessions du compte sont déconnectées
+        return back()->with('ok', 'Mot de passe modifié. Vos autres sessions ouvertes sont déconnectées.');
     }
 
     public function user(Request $r, User $user)

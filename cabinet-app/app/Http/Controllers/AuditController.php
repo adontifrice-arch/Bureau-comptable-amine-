@@ -59,7 +59,7 @@ class AuditController extends Controller
 
     public function qciSave(Request $r, MissionAudit $mission)
     {
-        $mission->update(['qci' => collect((array) $r->input('q'))->map(fn ($x) => ['a' => $x['a'] ?? '', 'n' => $x['n'] ?? ''])->all()]);
+        $mission->update(['qci' => collect((array) $r->input('q'))->map(fn ($x) => ['a' => in_array($x['a'] ?? '', ['O', 'N', 'S'], true) ? $x['a'] : '', 'n' => mb_substr((string) ($x['n'] ?? ''), 0, 1000)])->all()]);
         return back()->with('ok', 'Questionnaire enregistré.');
     }
 
@@ -90,7 +90,7 @@ class AuditController extends Controller
         $rp = $mission->rapport ?? [];
         foreach (['opinion', 'obs', 'lieu', 'date'] as $k) if ($r->has($k)) $rp[$k] = $r->input($k);
         if ($r->boolean('generer')) $rp['html'] = $this->texteRapport($mission, $rp);
-        elseif ($r->has('html')) $rp['html'] = $r->input('html');
+        elseif ($r->has('html')) $rp['html'] = \App\Services\Actes\HtmlActe::nettoyer((string) $r->input('html'));   // pas de script dans le rapport
         $mission->update(['rapport' => $rp]);
         return back()->with('ok', $r->boolean('generer') ? 'Projet de rapport généré : relisez-le et adaptez-le.' : 'Rapport enregistré.');
     }

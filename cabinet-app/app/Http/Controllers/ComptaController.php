@@ -168,12 +168,17 @@ class ComptaController extends Controller
     /** Validation par le chef comptable → comptabilisation au journal des achats. */
     public function valider(FactureRecue $fr)
     {
+        if ($fr->statut === 'val') return back()->with('err', 'Facture déjà comptabilisée.');
         if ($fr->selonModele() && ($err = $fr->erreurSelonModele())) return back()->with('err', $err);
         if (! $fr->selonModele() && $fr->compteManquant()) return back()->with('err', 'Choisissez le compte de chaque ligne avant de valider (bouton modifier).');
-        DB::transaction(function () use ($fr) {
+        $ok = DB::transaction(function () use ($fr) {
+            // Passage à « val » conditionnel et atomique : un double clic ou deux validations simultanées ne comptabilisent qu'une fois
+            if (! FactureRecue::whereKey($fr->id)->where('statut', '!=', 'val')->update(['statut' => 'val', 'valide_par' => auth()->id()])) return false;
             Compta::passer($fr->client_id, $fr->date->format('Y-m-d'), $fr->journalEcriture('ACH'), $fr->selonModele() ? $fr->libelleEcriture() : 'Facture '.($fr->reference ?: '').' – '.$fr->fournisseur, $fr->lignesEcriture(), 'fr:'.$fr->id, auth()->id());
-            $fr->update(['statut' => 'val', 'valide_par' => auth()->id()]);
+            return true;
         });
+        if (! $ok) return back()->with('err', 'Facture déjà comptabilisée.');
+        $fr->refresh();
         $this->log('Validation de la facture '.$fr->fournisseur.' '.$fr->reference, $fr->client_id);
         // Facture lue sur un document reçu du client : suivi du document (et entrée au registre d'une immobilisation)
         \App\Services\TraitementPieces::apresValidation($fr->document_id);
@@ -183,6 +188,7 @@ class ComptaController extends Controller
 
     public function rejeter(Request $r, FactureRecue $fr)
     {
+        if ($fr->statut === 'val') return back()->with('err', 'Facture déjà comptabilisée : supprimez d’abord son écriture pour la rejeter.');
         $fr->update(['statut' => 'rej', 'motif_rejet' => $r->input('motif') ?: 'Rejetée par le chef comptable']);
         \App\Services\TraitementPieces::apresValidation($fr->document_id);
         return back()->with('ok', 'Facture rejetée.');
@@ -249,11 +255,16 @@ class ComptaController extends Controller
     public function validerPaie(Paie $paie)
     {
         if (Ecriture::where('source', 'paie:'.$paie->id)->exists()) return back()->with('err', 'Cette paie est déjà comptabilisée.');
-        DB::transaction(function () use ($paie) {
+        $ok = DB::transaction(function () use ($paie) {
+            // Verrou d'écriture pris d'abord (mise à jour de la paie), puis contrôle relu : deux envois simultanés ne comptabilisent qu'une fois
+            Paie::whereKey($paie->id)->update(['updated_at' => now()]);
+            if (Ecriture::where('source', 'paie:'.$paie->id)->exists()) return false;
             Compta::passer($paie->client_id, \Carbon\Carbon::parse($paie->mois.'-01')->endOfMonth()->format('Y-m-d'), 'PAI', $paie->libelle(),
                 \App\Services\PaieCalc::lignes($paie->totaux), 'paie:'.$paie->id, auth()->id());
             $paie->update(['statut' => 'val']);
+            return true;
         });
+        if (! $ok) return back()->with('err', 'Cette paie est déjà comptabilisée.');
         return back()->with('ok', 'Paie comptabilisée au journal de paie.');
     }
 
@@ -380,7 +391,7 @@ class ComptaController extends Controller
         $D = self::editionJournaux($r, $client, $annee);
         $E = $D['EJ'];
         $n = fn ($v) => number_format((float) $v, 3, ',', '');
-        $q = fn ($t) => '"'.str_replace('"', '""', (string) $t).'"';
+        $q = fn ($t) => csv_q($t);                                     // guillemets + neutralisation des formules
         $row = fn (array $c) => implode(';', $c)."\r\n";
         $out = "\xEF\xBB\xBF";
         switch ($D['vueJ']) {
@@ -449,7 +460,7 @@ class ComptaController extends Controller
         $client = $this->dossier($r); $annee = (int) $r->input('annee', now()->year);
         $G = \App\Services\GrandLivre::auxiliaire($client->id, $annee, $r->input('section'), $r->input('compte'));
         $n = fn ($v) => number_format((float) $v, 3, ',', '');
-        $q = fn ($t) => '"'.str_replace('"', '""', (string) $t).'"';
+        $q = fn ($t) => csv_q($t);                                     // guillemets + neutralisation des formules
         $out = "\xEF\xBB\xBFCompte;Date;Journal;Libellé;Débit;Crédit;Solde\r\n";
         foreach ($G['sections'] as $s) {
             $out .= ';;;'.$q($s['titre'])."\r\n";
@@ -470,7 +481,7 @@ class ComptaController extends Controller
         $vue = \App\Services\Balances::vue($r->input('vue')); $niveau = \App\Services\Balances::niveau($r->input('niveau'));
         $D = \App\Services\Balances::donnees($client->id, $annee, $vue, $niveau);
         $n = fn ($v) => number_format((float) $v, 3, ',', '');
-        $q = fn ($t) => '"'.str_replace('"', '""', (string) $t).'"';
+        $q = fn ($t) => csv_q($t);                                     // guillemets + neutralisation des formules
         $ligne = fn ($b) => implode(';', [$b['compte'], $q($b['libelle']), $n($b['rd']), $n($b['rc']), $n($b['md']), $n($b['mc']), $n($b['sd']), $n($b['sc'])])."\r\n";
         $total = fn ($titre, $T) => implode(';', ['', $q($titre), $n($T['rd']), $n($T['rc']), $n($T['md']), $n($T['mc']), $n($T['sd']), $n($T['sc'])])."\r\n";
         $out = "\xEF\xBB\xBF";

@@ -59,6 +59,7 @@ class PaiePretController extends Controller
     {
         $client = $this->dossier($r);
         abort_unless($pret->client_id === $client?->id, 404);
+        if ($pret->type === 'societe' && ! Ecritures::autorise($r->user())) return back()->with('err', 'Supprimer ce prêt supprime son écriture de versement : réservé au chef ou à un collaborateur autorisé à supprimer des écritures.');
         $closes = Paie::where('client_id', $client->id)->normale()->where('statut', '!=', 'brouillon')->pluck('mois')->all();
         if (array_intersect(array_keys($pret->echeancier()), $closes)) return back()->with('err', 'Des échéances de ce prêt ont été retenues sur des paies clôturées : il ne peut plus être supprimé.');
         DB::transaction(function () use ($pret, $r) {

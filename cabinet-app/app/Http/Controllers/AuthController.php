@@ -19,16 +19,20 @@ class AuthController extends Controller
     {
         $data = $r->validate(['email' => 'required|email', 'password' => 'required']);
         $key = 'login|'.$r->ip();
-        if (RateLimiter::tooManyAttempts($key, 5)) {
-            return back()->withInput()->with('err', 'Trop de tentatives : réessayez dans '.RateLimiter::availableIn($key).' secondes.');
+        $cleCompte = 'login-compte|'.sha1(mb_strtolower(trim($data['email'])));     // par compte visé, quelle que soit l'IP (attaque répartie)
+        foreach ([[$key, 5], [$cleCompte, 10]] as [$k, $max]) {
+            if (RateLimiter::tooManyAttempts($k, $max)) {
+                return back()->withInput()->with('err', 'Trop de tentatives : réessayez dans '.RateLimiter::availableIn($k).' secondes.');
+            }
         }
         if (! Auth::attempt($data, $r->boolean('remember'))) {
             RateLimiter::hit($key, 60);
+            RateLimiter::hit($cleCompte, 900);
             $connu = User::where('email', $data['email'])->first();
             if ($connu?->cabinet_id) \App\Models\JournalOperation::evenement($connu, 'auth.echec', 'Échec de connexion (mot de passe incorrect)', $r->ip());
             return back()->withInput()->with('err', 'Identifiants incorrects.');
         }
-        RateLimiter::clear($key);
+        RateLimiter::clear($key); RateLimiter::clear($cleCompte);
         $u = Auth::user();
         if ($u->status !== 'active') {
             \App\Models\JournalOperation::evenement($u, 'auth.refus', 'Connexion refusée (compte '.($u->status === 'disabled' ? 'bloqué' : 'en attente').')', $r->ip());
