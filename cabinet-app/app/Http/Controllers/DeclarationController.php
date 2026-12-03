@@ -659,10 +659,19 @@ class DeclarationController extends Controller
         // Paie du mois et paies spéciales (congé, 13ème mois…) déclarées avec ce mois
         $ps = Paie::where('client_id', $c->id)->where('mois', $mo)->where('statut', '!=', 'brouillon')->get();
         if ($ps->count()) {
-            $brut = 0.0; $imp = 0.0;
-            foreach ($ps as $p) foreach ($p->resultats ?? [] as $x) { $brut += (float) ($x['brut'] ?? 0); $imp += max(0, (float) ($x['brut_imp'] ?? $x['brut'] ?? 0) - (float) ($x['cnssS'] ?? 0)); }
+            // Salariés cochés « Retenue à la source étranger » sur leur fiche : rubrique 2 (salaires payés aux étrangers), les autres en rubrique 1
+            $etrangers = Salarie::where('client_id', $c->id)->where('retenue_etranger', true)->pluck('id')->all();
+            $brut = 0.0; $imp = 0.0; $impE = 0.0; $irE = 0.0;
+            foreach ($ps as $p) foreach ($p->resultats ?? [] as $x) {
+                $brut += (float) ($x['brut'] ?? 0);
+                $i = max(0, (float) ($x['brut_imp'] ?? $x['brut'] ?? 0) - (float) ($x['cnssS'] ?? 0));
+                $imp += $i;
+                if (in_array($x['salarie_id'] ?? null, $etrangers)) { $impE += $i; $irE += (float) ($x['ir'] ?? 0); }
+            }
             $T = fn ($k) => r3($ps->sum(fn ($p) => $p->totaux[$k] ?? 0));
-            $add('rs1', r3($imp), $T('ir')); $add('rs3', r3($imp), $T('css'));
+            if ($impE > 0 || $irE > 0) $add('rs2', r3($impE), r3($irE));
+            $add('rs1', r3($imp - $impE), r3($T('ir') - $irE));
+            $add('rs3', r3($imp), $T('css'));
             if ($T('tfp')) $add('tfp2', r3($brut), $T('tfp'));
             if ($T('fop')) $add('fop', r3($brut), $T('fop'));
         }

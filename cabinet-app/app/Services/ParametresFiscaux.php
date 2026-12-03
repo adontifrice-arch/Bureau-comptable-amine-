@@ -113,9 +113,9 @@ class ParametresFiscaux
 
     /**
      * Rubriques de la déclaration mensuelle reprises directement de la paie clôturée (salaire imposable, salaire brut) :
-     * retenue à la source sur salaires, CSS, TFP et FOPROLOS. Elles n'ont pas de compte à paramétrer.
+     * retenue à la source sur salaires (régime commun et étrangers), CSS, TFP et FOPROLOS. Elles n'ont pas de compte à paramétrer.
      */
-    public const PAIE_MENSUELLE = ['rs1', 'rs3', 'tfp1', 'tfp2', 'fop'];
+    public const PAIE_MENSUELLE = ['rs1', 'rs2', 'rs3', 'tfp1', 'tfp2', 'fop'];
 
     /** Rubriques non reprises d'un compte : crédit de TVA du mois précédent (déclaration précédente), restitution. */
     private const HORS_COMPTES_MENSUELS = ['tva_prec', 'tva_restit'];

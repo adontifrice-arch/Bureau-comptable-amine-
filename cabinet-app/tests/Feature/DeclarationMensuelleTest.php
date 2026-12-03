@@ -70,6 +70,24 @@ class DeclarationMensuelleTest extends TestCase
         $this->get(route('declarations.print', $this->q('2026-10')))->assertOk()->assertSee('Synthèse des impôts et taxes à payer')->assertSee('Honoraires des personnes morales');
     }
 
+    public function test_salaires_des_etrangers_repris_de_la_paie_en_rubrique_2(): void
+    {
+        $c = $this->client->id;
+        $loc = \App\Models\Salarie::create(['client_id' => $c, 'nom' => 'Local', 'salaire_base' => 2000, 'date_embauche' => '2026-01-01']);
+        $etr = \App\Models\Salarie::create(['client_id' => $c, 'nom' => 'Étranger', 'salaire_base' => 3000, 'date_embauche' => '2026-01-01', 'retenue_etranger' => true]);
+        Paie::create(['client_id' => $c, 'mois' => '2026-10', 'statut' => 'val', 'resultats' => [
+            ['salarie_id' => $loc->id, 'brut' => 2000, 'cnssS' => 183.6, 'ir' => 200, 'css' => 10],
+            ['salarie_id' => $etr->id, 'brut' => 3000, 'cnssS' => 275.4, 'ir' => 544.92, 'css' => 13.62]],
+            'totaux' => ['brut' => 5000, 'ir' => 744.92, 'css' => 23.62, 'tfp' => 100, 'fop' => 50]]);
+
+        $this->post(route('declarations.prefill'), $this->q('2026-10'))->assertSessionHas('ok');
+        $f = Declaration::where(['type' => 'men', 'periode' => '2026-10'])->sole()->champs;
+        $this->assertEquals([1816.4, 200], [$f['rs1']['b'], $f['rs1']['m']]);
+        $this->assertEquals([2724.6, 544.92], [$f['rs2']['b'], M::valeur($f, 'rs2')['m']]);   // 20 % de 2 724,6
+        $this->assertEquals([4541, 23.62], [$f['rs3']['b'], $f['rs3']['m']]);
+        $this->assertNotContains('rs2', array_keys(\App\Services\ParametresFiscaux::rubriquesComptables()['rs']));
+    }
+
     public function test_saisie_taux_montant_force_et_penalites(): void
     {
         $this->post(route('declarations.save'), $this->q('2026-11', ['acte' => '1', 'f' => [

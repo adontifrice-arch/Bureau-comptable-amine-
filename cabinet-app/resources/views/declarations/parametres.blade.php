@@ -38,7 +38,7 @@
                 <input x-model="qc" class="input !w-72 !py-1" placeholder="Filtrer les rubriques…" aria-label="Filtrer les rubriques des comptes"></div>
             <div class="flex items-start gap-2 border-b border-slate-100 px-4 py-2.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
                 <x-icon name="alert" class="mt-0.5 h-4 w-4 shrink-0"/>
-                <span>Reprises de la paie clôturée du mois, sans compte : retenue à la source sur salaires et contribution sociale de solidarité (base : salaire imposable), TFP et FOPROLOS (base : salaire brut).</span>
+                <span>Reprises de la paie clôturée du mois, sans compte : retenue à la source sur salaires (régime commun et étrangers, selon la case « Retenue à la source étranger » de la fiche du salarié) et contribution sociale de solidarité (base : salaire imposable), TFP et FOPROLOS (base : salaire brut).</span>
             </div>
             <div class="max-h-[60vh] overflow-y-auto"><table class="tbl">
                 <thead><tr><th>Rubrique</th><th class="w-44">Compte du cabinet</th>@if($client)<th class="w-52">Compte propre au dossier {{ $client->nom }}</th>@endif</tr></thead>
