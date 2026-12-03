@@ -119,6 +119,30 @@ class RemarquesComptaTest extends TestCase
         $this->assertArrayNotHasKey('ACX', Ecriture::journaux($this->client->id));
     }
 
+    public function test_import_excel_factures_comptes_ht_tva_fodec_timbre_demandes(): void
+    {
+        foreach (['60612' => 'Achats 19 %', '6058' => 'FODEC', '43661' => 'TVA déductible', '66541' => 'Timbre'] as $n => $l) Compte::create(['numero' => $n, 'libelle' => $l, 'client_id' => $this->client->id]);
+        $f = $this->csv('achats.csv', "Date;N° facture;Fournisseur;HT;FODEC;TVA;Timbre;TTC\n05/01/2026;F1;STEG;1000;10;191,900;1;1202,900\n");
+
+        // Montant de FODEC sans compte : refusé
+        $this->post(route('compta.import-excel'), ['journal' => 'ACH', 'type' => 'achat', 'fichier' => $f, 'comptes' => ['ht' => '60612']])
+            ->assertSessionHas('err', fn ($m) => str_contains($m, 'FODEC'));
+        $this->assertSame(0, Ecriture::where('journal', 'ACH')->count());
+
+        $this->post(route('compta.import-excel'), ['journal' => 'ACH', 'type' => 'achat', 'fichier' => $f,
+            'comptes' => ['ht' => '60612', 'tva' => '43661', 'fodec' => '6058', 'timbre' => '66541']])->assertSessionHas('ok');
+        $e = Ecriture::where('journal', 'ACH')->where('reference', 'F1')->firstOrFail();
+        $this->assertEqualsCanonicalizing(['60612' => 1000.0, '6058' => 10.0, '43661' => 191.9, '66541' => 1.0],
+            $e->lignes->where('debit', '>', 0)->mapWithKeys(fn ($l) => [$l->compte => (float) $l->debit])->all());
+        $this->assertSame(1202.9, (float) $e->lignes->firstWhere('compte', '401')->credit);
+        // Comptes retenus pour le prochain import du dossier
+        $this->assertSame('6058', \App\Services\ImportJournal::comptesFactures($this->client->id, 'achat')['fodec']);
+        $this->assertSame('4367', \App\Services\ImportJournal::comptesFactures($this->client->id, 'vente')['tva']);
+
+        $this->post(route('compta.import-excel'), ['journal' => 'ACH', 'type' => 'achat', 'fichier' => $f, 'comptes' => ['tva' => '43A']])
+            ->assertSessionHasErrors('comptes.tva');
+    }
+
     public function test_import_excel_achats_ventes_caisse_libre_et_paie(): void
     {
         $achats = $this->csv('achats.csv', "Date;N° facture;Fournisseur;Compte;HT;TVA;Timbre;TTC\n05/01/2026;F1;STEG;6061;1000,000;190,000;1,000;1191,000\n06/01/2026;F2;SONEDE;6061;100;19;1;120\nTotal;;;;1100;209;2;1311\n");

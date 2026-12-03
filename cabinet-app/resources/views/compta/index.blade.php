@@ -158,11 +158,15 @@
         @if($valideur)
         @php
             $typesJ = collect($journaux)->map(fn ($_, $k) => \App\Services\ImportJournal::typeDuJournal((string) $k))->all();
-            $modelesImport = \App\Models\ModeleImport::where('client_id', $client->id)->orderBy('nom')->get(['id', 'nom', 'type', 'journal'])->keyBy('id');
+            $modelesImport = \App\Models\ModeleImport::where('client_id', $client->id)->orderBy('nom')->get(['id', 'nom', 'type', 'journal', 'ventilation'])->keyBy('id')
+                ->map(fn ($m) => ['id' => $m->id, 'nom' => $m->nom, 'type' => $m->type, 'journal' => $m->journal, 'vent' => (bool) $m->ventilation()]);
+            // Comptes des colonnes HT, TVA, FODEC et timbre (derniers saisis, sinon paramétrage du dossier)
+            $comptesFact = collect(\App\Models\ModeleImport::VENTILABLES)->mapWithKeys(fn ($t) => [$t => \App\Services\ImportJournal::comptesFactures($client->id, $t,
+                old('type', $typesJ[old('journal', '')] ?? '') === $t ? (array) old('comptes', []) : [])])->all();
             $jImport = old('journal', request('journal') && isset($journaux[request('journal')]) ? request('journal') : 'ACH');
             $aides = [
-                'achat' => 'Une facture par ligne : Date, N° facture, Fournisseur, Compte (charge), HT, TVA, Timbre, TTC ; « Compte fournisseur » facultatif (sinon '.(\App\Services\Saisie::achat($client->id)['compte_tiers'] ?: '401').'). Écriture : charge et TVA déductible (4366) au débit, fournisseur au crédit.',
-                'vente' => 'Une facture par ligne : Date, N° facture, Client, Compte (produit), HT, TVA, Timbre, TTC ; « Compte client » facultatif (sinon '.(\App\Services\Saisie::vente($client->id)['compte_tiers'] ?: '411').'). Écriture : client au débit, produit, TVA collectée (4367) et timbre au crédit.',
+                'achat' => 'Une facture par ligne : Date, N° facture, Fournisseur, Compte (charge), HT, FODEC, TVA, Timbre, TTC ; « Compte fournisseur » facultatif (sinon '.(\App\Services\Saisie::achat($client->id)['compte_tiers'] ?: '401').'). Écriture : HT, FODEC, TVA et timbre au débit de leurs comptes (indiqués ci-dessus), fournisseur au crédit.',
+                'vente' => 'Une facture par ligne : Date, N° facture, Client, Compte (produit), HT, FODEC, TVA, Timbre, TTC ; « Compte client » facultatif (sinon '.(\App\Services\Saisie::vente($client->id)['compte_tiers'] ?: '411').'). Écriture : client au débit, HT, FODEC, TVA et timbre au crédit de leurs comptes (indiqués ci-dessus).',
                 'paie' => 'Une ligne par salarié : Nom, Salaire brut, CNSS salariale, IRPP, CSS, Acompte, Autres retenues, Net à payer, et si possible CNSS patronale, TFP, FOPROLOS. Une seule écriture pour le mois (640, 647, 661 / 425, 45311, 432, 437, 427), à la date indiquée ci-dessus.',
                 'caisse' => 'Une opération par ligne : Date, N° pièce, Libellé, Compte (contrepartie), Recette, Dépense. Le compte de caisse est le compte associé au journal (sinon 541).',
                 'libre' => 'Lignes d’écriture : Date, N° pièce, Compte, Libellé, Débit, Crédit. Les lignes de même n° de pièce forment une écriture, qui doit être équilibrée (sans n° de pièce, une écriture se ferme dès qu’elle s’équilibre).',
@@ -171,7 +175,8 @@
         <x-modal name="import-excel" title="Importer un tableau Excel dans un journal" size="max-w-2xl">
             <form method="POST" action="{{ route('compta.import-excel') }}" enctype="multipart/form-data" class="space-y-4"
                   x-data="{ j: @js((string) $jImport), types: @js($typesJ), t: @js(old('type', $typesJ[$jImport] ?? 'libre')), aides: @js($aides), envoi: false, modele: @js(url('comptabilite/import-excel/modele')),
-                           mis: @js($modelesImport), mi: @js((string) old('modele', '')),
+                           mis: @js($modelesImport), mi: @js((string) old('modele', '')), cf: @js($comptesFact),
+                           get factures() { return (this.t === 'achat' || this.t === 'vente') && ! this.mis[this.mi]?.vent },
                            choisir() { const m = this.mis[this.mi]; if (! m) return; this.t = m.type; if (m.journal) this.j = m.journal } }"
                   x-init="choisir()"
                   @submit="envoi = true">@csrf
@@ -191,6 +196,21 @@
                     <div><label class="label" for="ix-f">Fichier (Excel ou CSV) *</label>
                         <input id="ix-f" type="file" name="fichier" class="input" accept=".xlsx,.xls,.ods,.csv,.txt" required></div>
                 </div>
+                {{-- Factures d'achats, de ventes… : compte de chaque colonne de montant --}}
+                <fieldset x-show="factures" class="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                    <legend class="px-1 text-sm font-medium">Comptes des colonnes <span class="text-xs font-normal text-slate-500" x-text="t === 'achat' ? '(au débit)' : '(au crédit)'"></span></legend>
+                    <datalist id="ix-cpts" data-plan>@foreach($plan as $n => $lib)<option value="{{ $n }}">{{ $lib }}</option>@endforeach</datalist>
+                    <div class="grid gap-3 sm:grid-cols-4">
+                        @foreach(\App\Services\ImportJournal::COMPTES_FACTURES as $k => $lib)
+                            <div><label class="label" for="ix-c-{{ $k }}">{{ $lib }}</label>
+                                <input id="ix-c-{{ $k }}" name="comptes[{{ $k }}]" x-model="cf[t === 'vente' ? 'vente' : 'achat'].{{ $k }}" :disabled="! factures"
+                                       list="ix-cpts" inputmode="numeric" pattern="\d{1,20}" class="input font-mono" data-compte autocomplete="off" placeholder="{{ $k === 'fodec' ? 'ex. 6058 / 4368' : '' }}">
+                                <p class="mt-0.5 truncate text-xs text-slate-400" data-compte-libelle></p></div>
+                        @endforeach
+                    </div>
+                    <p class="mt-2 text-xs text-slate-500">Une colonne « Compte » remplie dans le fichier prime sur le compte du HT pour sa ligne. Un compte n’est exigé que si le fichier comporte des montants dans la colonne correspondante. Les comptes saisis sont retenus pour le prochain import du dossier.</p>
+                    @error('comptes.*')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror
+                </fieldset>
                 <div class="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/40 dark:text-slate-300">
                     <p x-text="aides[t]"></p>
                     <a :href="modele + '/' + t" class="mt-2 inline-flex items-center gap-1 font-medium text-brand-600 hover:underline"><x-icon name="download" class="h-3.5 w-3.5"/> Télécharger le modèle de ce tableau</a>

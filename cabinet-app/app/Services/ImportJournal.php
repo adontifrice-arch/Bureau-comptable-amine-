@@ -11,8 +11,9 @@ use RuntimeException;
 
 /**
  * Journal & écritures → « Importer Excel » : un tableau Excel (ou CSV) passé en écritures dans un journal du dossier.
- * - achats : une facture par ligne (date, n°, fournisseur, HT, TVA, timbre, TTC) → charge + TVA déductible / fournisseur ;
- * - ventes : une facture par ligne → client / produit + TVA collectée + timbre ;
+ * - achats : une facture par ligne (date, n°, fournisseur, HT, TVA, FODEC, timbre, TTC) → charge + TVA déductible + FODEC + timbre / fournisseur ;
+ * - ventes : une facture par ligne → client / produit + TVA collectée + FODEC + timbre ;
+ *   les comptes des colonnes HT, TVA, FODEC et timbre sont demandés à l'import (voir comptesFactures) ;
  * - paie : état de paie (une ligne par salarié) → une écriture de paie du mois, comme la paie de l'application ;
  * - caisse : état de caisse (date, libellé, compte, recette, dépense) → une écriture par opération contre le compte de caisse ;
  * - libre : lignes date · n° de pièce · compte · libellé · débit · crédit → une écriture par pièce (OD, amortissements, à-nouveaux…).
@@ -31,9 +32,9 @@ class ImportJournal
     /** Données de chaque type, dans l'ordre du formulaire des modèles d'import (clés de COLONNES). */
     public const CHAMPS = [
         'achat' => ['date' => 'Date', 'reference' => 'N° facture', 'tiers' => 'Fournisseur', 'compte_tiers' => 'Compte fournisseur', 'compte' => 'Compte de charge',
-            'libelle' => 'Libellé', 'ht' => 'Montant HT', 'taux' => 'Taux de TVA', 'tva' => 'TVA', 'timbre' => 'Timbre', 'ttc' => 'TTC'],
+            'libelle' => 'Libellé', 'ht' => 'Montant HT', 'taux' => 'Taux de TVA', 'tva' => 'TVA', 'fodec' => 'FODEC', 'timbre' => 'Timbre', 'ttc' => 'TTC'],
         'vente' => ['date' => 'Date', 'reference' => 'N° facture', 'tiers' => 'Client', 'compte_tiers' => 'Compte client', 'compte' => 'Compte de produit',
-            'libelle' => 'Libellé', 'ht' => 'Montant HT', 'taux' => 'Taux de TVA', 'tva' => 'TVA', 'timbre' => 'Timbre', 'ttc' => 'TTC'],
+            'libelle' => 'Libellé', 'ht' => 'Montant HT', 'taux' => 'Taux de TVA', 'tva' => 'TVA', 'fodec' => 'FODEC', 'timbre' => 'Timbre', 'ttc' => 'TTC'],
         'paie' => ['date' => 'Date', 'nom' => 'Nom / matricule', 'brut' => 'Salaire brut', 'cnssS' => 'CNSS salariale', 'ir' => 'IRPP', 'css' => 'CSS',
             'acompte' => 'Acompte', 'retenues' => 'Autres retenues', 'net' => 'Net à payer', 'cnssP' => 'CNSS patronale', 'tfp' => 'TFP', 'fop' => 'FOPROLOS'],
         'caisse' => ['date' => 'Date', 'reference' => 'N° pièce', 'libelle' => 'Libellé', 'compte' => 'Compte de contrepartie', 'recette' => 'Recette',
@@ -57,12 +58,12 @@ class ImportJournal
     private const COLONNES = [
         'achat' => ['date' => '/^date/', 'compte_tiers' => '/compte\s*(du\s*)?(fournisseur|tiers)/', 'compte' => '/^(compte|cpt|imputation)/',
             'reference' => '/^(n|no|num|numero)\b.*(fact|piece)|^ref|^facture|^piece/', 'tiers' => '/fournisseur|tiers|raison sociale|^nom/',
-            'libelle' => '/libel|designation|description|objet|nature/', 'taux' => '/taux/', 'ttc' => '/ttc|net a payer|^total/', 'ht' => '/\bht\b|hors tax|^base/',
-            'tva' => '/tva/', 'timbre' => '/timbre/'],
+            'libelle' => '/libel|designation|description|objet|nature/', 'fodec' => '/^(?!taux).*fodec/', 'taux' => '/^(?!.*fodec).*taux/', 'ttc' => '/ttc|net a payer|^total/',
+            'ht' => '/\bht\b|hors tax|^base/', 'tva' => '/tva/', 'timbre' => '/timbre/'],
         'vente' => ['date' => '/^date/', 'compte_tiers' => '/compte\s*(du\s*)?(client|tiers)/', 'compte' => '/^(compte|cpt|imputation)/',
             'reference' => '/^(n|no|num|numero)\b.*(fact|piece)|^ref|^facture|^piece/', 'tiers' => '/client|tiers|raison sociale|^nom/',
-            'libelle' => '/libel|designation|description|objet|nature/', 'taux' => '/taux/', 'ttc' => '/ttc|net a payer|^total/', 'ht' => '/\bht\b|hors tax|^base/',
-            'tva' => '/tva/', 'timbre' => '/timbre/'],
+            'libelle' => '/libel|designation|description|objet|nature/', 'fodec' => '/^(?!taux).*fodec/', 'taux' => '/^(?!.*fodec).*taux/', 'ttc' => '/ttc|net a payer|^total/',
+            'ht' => '/\bht\b|hors tax|^base/', 'tva' => '/tva/', 'timbre' => '/timbre/'],
         'paie' => ['date' => '/^date/', 'nom' => '/nom|matricule|salarie|employe|agent/', 'cnssP' => '/cnss.*(patron|employeur)|charges? patronal/',
             'tfp' => '/tfp|formation prof/', 'fop' => '/foprolos/', 'cnssS' => '/cnss/', 'css' => '/css|solidarite/', 'ir' => '/irpp|^ir\b|impot|retenue a la source|^ras\b/',
             'acompte' => '/acompte|avance/', 'retenues' => '/retenue|pret|opposition/', 'brut' => '/^(?!.*imposable).*brut/', 'net' => '/^(?!.*imposable).*net/'],
@@ -79,6 +80,49 @@ class ImportJournal
         'caisse' => [['date'], ['compte'], ['recette', 'depense', 'montant']], 'libre' => [['date'], ['compte'], ['debit', 'credit']],
     ];
 
+    /** Colonnes de montants des factures dont le compte est demandé à l'import. */
+    public const COMPTES_FACTURES = ['ht' => 'HT', 'tva' => 'TVA', 'fodec' => 'FODEC', 'timbre' => 'Droit de timbre'];
+
+    private static function cleComptes(int $client): string
+    {
+        return 'import-excel.comptes.'.$client;
+    }
+
+    /**
+     * Comptes des colonnes HT, TVA, FODEC et timbre d'un tableau d'achats ou de ventes : ceux du dernier import du dossier,
+     * sinon le paramétrage (charge / produit, 4366 / 4367, 6654 / compte du timbre), complétés par ceux saisis ($saisis).
+     */
+    public static function comptesFactures(int $client, string $type, array $saisis = []): array
+    {
+        $achat = $type === 'achat';
+        $p = $achat ? Saisie::achat($client) : Saisie::vente($client);
+        $c = ['ht' => (string) ($p['compte'] ?? '') ?: ($achat ? '' : '705'), 'tva' => $achat ? '4366' : '4367', 'fodec' => '',
+            'timbre' => $achat ? '6654' : ((string) ($p['compte_timbre'] ?? '') ?: '437')];
+        $memo = (array) (\App\Models\Setting::get(self::cleComptes($client), [])[$type] ?? []);
+        foreach ($c as $k => $_) {
+            foreach ([$memo, $saisis] as $src) {
+                $v = preg_replace('/[\s.\x{00A0}]/u', '', (string) ($src[$k] ?? ''));
+                if ($v !== '') $c[$k] = $v;
+            }
+        }
+        return $c;
+    }
+
+    /** Compte de tiers par défaut (paramétrage du dossier, sinon 401 / 411). */
+    private static function tiersDefaut(int $client, string $type): string
+    {
+        $p = $type === 'achat' ? Saisie::achat($client) : Saisie::vente($client);
+        return (string) ($p['compte_tiers'] ?: ($type === 'achat' ? '401' : '411'));
+    }
+
+    /** Retient les comptes saisis pour le prochain import du dossier. */
+    public static function memoriserComptes(int $client, string $type, array $comptes): void
+    {
+        $tout = (array) \App\Models\Setting::get(self::cleComptes($client), []);
+        $tout[$type] = array_intersect_key($comptes, self::COMPTES_FACTURES);
+        \App\Models\Setting::put(self::cleComptes($client), $tout);
+    }
+
     /** Lignes du fichier (Excel ou CSV). */
     public static function lire(string $chemin, string $ext): array
     {
@@ -89,14 +133,14 @@ class ImportJournal
      * Écritures à passer : [['date', 'libelle', 'reference', 'lignes' => [[compte, debit, credit, libelle, reference]…]]…].
      * @throws RuntimeException avec la liste des erreurs (ligne du fichier)
      */
-    public static function ecritures(array $rows, string $type, int $client, string $journal, ?string $dateDefaut = null, ?ModeleImport $modele = null): array
+    public static function ecritures(array $rows, string $type, int $client, string $journal, ?string $dateDefaut = null, ?ModeleImport $modele = null, array $comptes = []): array
     {
         [$cols, $debut] = $modele ? self::enteteModele($rows, $modele) : self::entete($rows, $type);
         $erreurs = [];
         $E = match ($type) {
             'achat', 'vente' => $modele && $modele->ventilation()
                 ? self::facturesVentilees($rows, $debut, $cols, $type, $client, $modele->ventilation(), $dateDefaut, $erreurs)
-                : self::factures($rows, $debut, $cols, $type, $client, $dateDefaut, $erreurs),
+                : self::factures($rows, $debut, $cols, $type, self::comptesFactures($client, $type, $comptes) + ['tiers' => self::tiersDefaut($client, $type)], $dateDefaut, $erreurs),
             'paie' => self::paie($rows, $debut, $cols, $dateDefaut, $erreurs),
             'caisse' => self::caisse($rows, $debut, $cols, $client, $journal, $dateDefaut, $erreurs),
             default => self::libre($rows, $debut, $cols, $dateDefaut, $erreurs),
@@ -147,7 +191,7 @@ class ImportJournal
             $ok = collect(self::REQUISES[$type])->every(fn ($groupe) => collect($groupe)->contains(fn ($g) => isset($c[$g])));
             if ($ok) return [$c, $i + 1];
         }
-        $attendu = ['achat' => 'Date, N° facture, Fournisseur, Compte, HT, TVA, Timbre, TTC', 'vente' => 'Date, N° facture, Client, Compte, HT, TVA, Timbre, TTC',
+        $attendu = ['achat' => 'Date, N° facture, Fournisseur, Compte, HT, TVA, FODEC, Timbre, TTC', 'vente' => 'Date, N° facture, Client, Compte, HT, TVA, FODEC, Timbre, TTC',
             'paie' => 'Nom, Salaire brut, CNSS salariale, IRPP, CSS, Net à payer (CNSS patronale, TFP, FOPROLOS facultatives)',
             'caisse' => 'Date, Libellé, Compte, Recette, Dépense', 'libre' => 'Date, N° pièce, Compte, Libellé, Débit, Crédit'][$type];
         throw new RuntimeException('En-tête du tableau non reconnu. Colonnes attendues pour un '.mb_strtolower(self::TYPES[$type]).' : '.$attendu.'. Téléchargez le modèle pour l’exemple.');
@@ -235,41 +279,46 @@ class ImportJournal
 
     // ---------- Types ----------
 
-    private static function factures(array $rows, int $debut, array $cols, string $type, int $client, ?string $dateDefaut, array &$erreurs): array
+    /** $C : comptes des colonnes HT, TVA, FODEC et timbre (comptesFactures) ; une colonne « Compte » remplie prime pour le HT. */
+    private static function factures(array $rows, int $debut, array $cols, string $type, array $C, ?string $dateDefaut, array &$erreurs): array
     {
         $achat = $type === 'achat';
-        $p = $achat ? Saisie::achat($client) : Saisie::vente($client);
-        $tiersDefaut = (string) ($p['compte_tiers'] ?: ($achat ? '401' : '411'));
-        $compteDefaut = (string) ($p['compte'] ?? '');
         $E = [];
         foreach (array_slice($rows, $debut, null, true) as $i => $row) {
             $row = array_values((array) $row); $n = $i + 1;
             if (self::ignorer($row)) continue;
-            $ht = self::montant($row, $cols, 'ht'); $tva = self::montant($row, $cols, 'tva'); $tim = self::montant($row, $cols, 'timbre'); $ttc = self::montant($row, $cols, 'ttc');
+            $ht = self::montant($row, $cols, 'ht'); $tva = self::montant($row, $cols, 'tva'); $fod = self::montant($row, $cols, 'fodec');
+            $tim = self::montant($row, $cols, 'timbre'); $ttc = self::montant($row, $cols, 'ttc');
             if (! $ht && ! $ttc) continue;                                          // ligne sans montant
-            if (! isset($cols['tva']) && isset($cols['taux']) && $ht) $tva = r3($ht * LecteurReleve::montant(self::cel($row, $cols, 'taux')) / 100);
-            if (! $ht) $ht = r3($ttc - $tva - $tim);
-            $calc = r3($ht + $tva + $tim);
-            if ($ttc && abs($ttc - $calc) > 0.0015) { $erreurs[] = 'Ligne '.$n.' : TTC '.n3($ttc).' ≠ HT + TVA + timbre ('.n3($calc).').'; continue; }
+            if (! isset($cols['tva']) && isset($cols['taux']) && $ht) $tva = r3(($ht + $fod) * LecteurReleve::montant(self::cel($row, $cols, 'taux')) / 100);
+            if (! $ht) $ht = r3($ttc - $tva - $fod - $tim);
+            $calc = r3($ht + $fod + $tva + $tim);
+            if ($ttc && abs($ttc - $calc) > 0.0015) { $erreurs[] = 'Ligne '.$n.' : TTC '.n3($ttc).' ≠ HT + FODEC + TVA + timbre ('.n3($calc).').'; continue; }
             $date = self::date($row, $cols, $dateDefaut, $n, $erreurs);
-            $compte = self::compte($row, $cols, 'compte') ?: $compteDefaut;
-            if ($compte === '') { $erreurs[] = 'Ligne '.$n.' : compte de '.($achat ? 'charge' : 'produit').' absent (colonne « Compte » ou paramétrage du dossier).'; continue; }
+            $compte = self::compte($row, $cols, 'compte') ?: $C['ht'];
+            if ($compte === '') { $erreurs[] = 'Ligne '.$n.' : compte de '.($achat ? 'charge' : 'produit').' absent (compte de la colonne HT ou colonne « Compte »).'; continue; }
             if (! ctype_digit($compte)) { $erreurs[] = 'Ligne '.$n.' : compte « '.$compte.' » invalide.'; continue; }
-            $tiers = self::compte($row, $cols, 'compte_tiers') ?: $tiersDefaut;
+            $manque = collect(['tva' => $tva, 'fodec' => $fod, 'timbre' => $tim])->filter(fn ($m, $k) => $m && ! ctype_digit((string) $C[$k]))->keys();
+            if ($manque->isNotEmpty()) {
+                $erreurs[] = 'Ligne '.$n.' : indiquez le compte de la colonne '.$manque->map(fn ($k) => self::COMPTES_FACTURES[$k])->implode(', ').'.'; continue;
+            }
+            $tiers = self::compte($row, $cols, 'compte_tiers') ?: $C['tiers'];
             if (! ctype_digit($tiers)) { $erreurs[] = 'Ligne '.$n.' : compte de tiers « '.$tiers.' » invalide.'; continue; }
             if (! $date) continue;
             $ref = self::texte($row, $cols, 'reference'); $nom = self::texte($row, $cols, 'tiers');
             $lib = self::texte($row, $cols, 'libelle') ?: 'Facture '.($ref !== '' ? $ref.' ' : '').($nom !== '' ? '– '.$nom : '');
             $L = $achat ? [
                 ['compte' => $compte, 'debit' => $ht, 'credit' => 0],
-                ['compte' => '4366', 'debit' => $tva, 'credit' => 0],
-                ['compte' => '6654', 'debit' => $tim, 'credit' => 0],
+                ['compte' => $C['fodec'], 'debit' => $fod, 'credit' => 0],
+                ['compte' => $C['tva'], 'debit' => $tva, 'credit' => 0],
+                ['compte' => $C['timbre'], 'debit' => $tim, 'credit' => 0],
                 ['compte' => $tiers, 'debit' => 0, 'credit' => $calc],
             ] : [
                 ['compte' => $tiers, 'debit' => $calc, 'credit' => 0],
                 ['compte' => $compte, 'debit' => 0, 'credit' => $ht],
-                ['compte' => '4367', 'debit' => 0, 'credit' => $tva],
-                ['compte' => (string) ($p['compte_timbre'] ?? '') ?: '437', 'debit' => 0, 'credit' => $tim],
+                ['compte' => $C['fodec'], 'debit' => 0, 'credit' => $fod],
+                ['compte' => $C['tva'], 'debit' => 0, 'credit' => $tva],
+                ['compte' => $C['timbre'], 'debit' => 0, 'credit' => $tim],
             ];
             $E[] = ['date' => $date, 'libelle' => trim($lib), 'reference' => $ref ?: null, 'lignes' => self::sens($L), 'ligne' => $n];
         }
@@ -426,10 +475,10 @@ class ImportJournal
     public static function modele(string $type): string
     {
         $L = match ($type) {
-            'achat' => [['Date', 'N° facture', 'Fournisseur', 'Compte fournisseur', 'Compte', 'HT', 'TVA', 'Timbre', 'TTC'],
-                ['05/01/2026', 'F2026-001', 'STEG', '401001', '6061', '1000,000', '190,000', '1,000', '1191,000']],
-            'vente' => [['Date', 'N° facture', 'Client', 'Compte client', 'Compte', 'HT', 'TVA', 'Timbre', 'TTC'],
-                ['10/01/2026', 'FV-0001', 'Société Alpha', '411001', '705', '2000,000', '380,000', '1,000', '2381,000']],
+            'achat' => [['Date', 'N° facture', 'Fournisseur', 'Compte fournisseur', 'Compte', 'HT', 'FODEC', 'TVA', 'Timbre', 'TTC'],
+                ['05/01/2026', 'F2026-001', 'STEG', '401001', '6061', '1000,000', '0,000', '190,000', '1,000', '1191,000']],
+            'vente' => [['Date', 'N° facture', 'Client', 'Compte client', 'Compte', 'HT', 'FODEC', 'TVA', 'Timbre', 'TTC'],
+                ['10/01/2026', 'FV-0001', 'Société Alpha', '411001', '705', '2000,000', '0,000', '380,000', '1,000', '2381,000']],
             'paie' => [['Matricule', 'Nom', 'Salaire brut', 'CNSS salariale', 'IRPP', 'CSS', 'Acompte', 'Autres retenues', 'Net à payer', 'CNSS patronale', 'TFP', 'FOPROLOS'],
                 ['001', 'Ben Ali Mohamed', '1500,000', '138,450', '120,000', '13,615', '0', '0', '1227,935', '248,850', '30,000', '15,000']],
             'caisse' => [['Date', 'N° pièce', 'Libellé', 'Compte', 'Recette', 'Dépense'],
